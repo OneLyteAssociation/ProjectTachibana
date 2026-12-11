@@ -1,4 +1,5 @@
-# Project Tachibana
+<img width=35% height=35% alt="projecttachibana" src="https://github.com/user-attachments/assets/8895a131-6663-4068-be51-008d0a4b5915" />
+
 
 An AI-first, collaborative IDE for the browser. The layout recalls VS Code: a
 title bar, an activity bar, a file explorer, editor tabs, a bottom panel and a
