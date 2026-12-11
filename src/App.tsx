@@ -9,6 +9,7 @@ import { StatusBar } from "./components/StatusBar";
 import { CommandPalette } from "./components/CommandPalette";
 import { AboutModal } from "./components/AboutModal";
 import { SignIn } from "./components/SignIn";
+import { WorkspaceGrid } from "./components/WorkspaceGrid";
 
 export function App() {
   const ide = useIde();
@@ -88,13 +89,17 @@ export function App() {
     return (
       <div className="boot">
         <img className="brand-icon boot-icon" src="/favicon.svg" alt="" />
-        <p>Opening the workspace…</p>
+        <p>Opening your workspaces…</p>
       </div>
     );
   }
 
   if (!ide.me) {
     return <SignIn configured={ide.configured} />;
+  }
+
+  if (!ide.workspace) {
+    return <WorkspaceGrid />;
   }
 
   return (

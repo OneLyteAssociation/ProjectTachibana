@@ -1,30 +1,145 @@
-// D1 store for the deployed Worker. Files and presence are the only state.
+// D1 store for the deployed Worker.
+// Every file and every cursor belongs to one workspace.
 
-const SCHEMA = [
-  `CREATE TABLE IF NOT EXISTS files (
-     path TEXT PRIMARY KEY,
-     content TEXT NOT NULL,
-     updated_at INTEGER NOT NULL
-   )`,
-  `CREATE TABLE IF NOT EXISTS presence (
-     sub TEXT PRIMARY KEY,
-     name TEXT NOT NULL,
-     file TEXT NOT NULL,
-     line INTEGER NOT NULL,
-     status TEXT NOT NULL,
-     seen INTEGER NOT NULL
-   )`,
-];
+const CREATE_WORKSPACES = `CREATE TABLE IF NOT EXISTS workspaces (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  owner_sub TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+)`;
+
+const CREATE_MEMBERS = `CREATE TABLE IF NOT EXISTS members (
+  workspace_id TEXT NOT NULL,
+  sub TEXT NOT NULL,
+  name TEXT NOT NULL,
+  role TEXT NOT NULL,
+  joined_at INTEGER NOT NULL,
+  PRIMARY KEY (workspace_id, sub)
+)`;
+
+const CREATE_FILES = `CREATE TABLE IF NOT EXISTS files (
+  workspace_id TEXT NOT NULL,
+  path TEXT NOT NULL,
+  content TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (workspace_id, path)
+)`;
+
+const CREATE_FILES_NEXT = `CREATE TABLE IF NOT EXISTS files_next (
+  workspace_id TEXT NOT NULL,
+  path TEXT NOT NULL,
+  content TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (workspace_id, path)
+)`;
+
+const CREATE_PRESENCE = `CREATE TABLE IF NOT EXISTS presence (
+  workspace_id TEXT NOT NULL,
+  sub TEXT NOT NULL,
+  name TEXT NOT NULL,
+  file TEXT NOT NULL,
+  line INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  seen INTEGER NOT NULL,
+  PRIMARY KEY (workspace_id, sub)
+)`;
+
+const CREATE_PRESENCE_NEXT = `CREATE TABLE IF NOT EXISTS presence_next (
+  workspace_id TEXT NOT NULL,
+  sub TEXT NOT NULL,
+  name TEXT NOT NULL,
+  file TEXT NOT NULL,
+  line INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  seen INTEGER NOT NULL,
+  PRIMARY KEY (workspace_id, sub)
+)`;
 
 // A person who sends no heartbeat for this long is gone from the list.
 const PRESENCE_TTL = 90000;
+
+// The single workspace from before workspaces existed. It stays open to
+// everyone, so nobody loses the files they made there.
+const LEGACY_ID = "tachibana-web";
+
+async function columns(db, table) {
+  const { results } = await db.prepare(`PRAGMA table_info(${table})`).all();
+  return (results || []).map((row) => row.name);
+}
+
+async function migrate(db) {
+  await db.prepare(CREATE_WORKSPACES).run();
+  await db.prepare(CREATE_MEMBERS).run();
+
+  const { results } = await db
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+    .all();
+  const tables = new Set((results || []).map((row) => row.name));
+  let legacy = false;
+
+  // The old files table had no workspace column. Move the rows to a
+  // workspace of their own, then drop the old shape.
+  if (tables.has("files") && !(await columns(db, "files")).includes("workspace_id")) {
+    legacy = true;
+    await db.prepare(CREATE_FILES_NEXT).run();
+    await db
+      .prepare(
+        `INSERT OR IGNORE INTO files_next (workspace_id, path, content, updated_at)
+         SELECT ?, path, content, updated_at FROM files`
+      )
+      .bind(LEGACY_ID)
+      .run();
+    await db.prepare("DROP TABLE files").run();
+    await db.prepare("ALTER TABLE files_next RENAME TO files").run();
+  }
+
+  if (
+    tables.has("presence") &&
+    !(await columns(db, "presence")).includes("workspace_id")
+  ) {
+    legacy = true;
+    await db
+      .prepare(
+        `INSERT OR IGNORE INTO members (workspace_id, sub, name, role, joined_at)
+         SELECT ?, sub, name, 'member', seen FROM presence`
+      )
+      .bind(LEGACY_ID)
+      .run();
+    await db.prepare(CREATE_PRESENCE_NEXT).run();
+    await db
+      .prepare(
+        `INSERT OR IGNORE INTO presence_next
+           (workspace_id, sub, name, file, line, status, seen)
+         SELECT ?, sub, name, file, line, status, seen FROM presence`
+      )
+      .bind(LEGACY_ID)
+      .run();
+    await db.prepare("DROP TABLE presence").run();
+    await db.prepare("ALTER TABLE presence_next RENAME TO presence").run();
+  }
+
+  await db.prepare(CREATE_FILES).run();
+  await db.prepare(CREATE_PRESENCE).run();
+
+  if (legacy) {
+    const now = Date.now();
+    await db
+      .prepare(
+        `INSERT OR IGNORE INTO workspaces (id, name, owner_sub, created_at, updated_at)
+         VALUES (?, ?, NULL, ?, ?)`
+      )
+      .bind(LEGACY_ID, LEGACY_ID, now, now)
+      .run();
+  }
+}
 
 export function d1Store(db) {
   let ready = null;
 
   const init = () => {
     if (!ready) {
-      ready = db.batch(SCHEMA.map((sql) => db.prepare(sql))).catch((error) => {
+      ready = migrate(db).catch((error) => {
         ready = null;
         throw error;
       });
@@ -33,53 +148,177 @@ export function d1Store(db) {
   };
 
   return {
-    async files() {
+    async listWorkspaces(sub) {
       await init();
-      const { results } = await db.prepare("SELECT path, content FROM files").all();
+      const { results } = await db
+        .prepare(
+          `SELECT w.id, w.name, w.owner_sub AS owner,
+                  w.created_at AS createdAt, w.updated_at AS updatedAt,
+                  (SELECT COUNT(*) FROM files f WHERE f.workspace_id = w.id) AS files,
+                  (SELECT COUNT(*) FROM members m WHERE m.workspace_id = w.id) AS members
+           FROM workspaces w
+           WHERE w.owner_sub IS NULL
+              OR w.owner_sub = ?
+              OR EXISTS (
+                   SELECT 1 FROM members m
+                   WHERE m.workspace_id = w.id AND m.sub = ?
+                 )
+           ORDER BY w.updated_at DESC
+           LIMIT 60`
+        )
+        .bind(sub, sub)
+        .all();
+      return (results || []).map((row) => ({
+        id: row.id,
+        name: row.name,
+        owner: row.owner ?? null,
+        role: row.owner === sub ? "owner" : "member",
+        files: Number(row.files) || 0,
+        members: Number(row.members) || 0,
+        createdAt: Number(row.createdAt) || 0,
+        updatedAt: Number(row.updatedAt) || 0,
+      }));
+    },
+
+    async getWorkspace(id) {
+      await init();
+      if (!id) return null;
+      const row = await db
+        .prepare(
+          `SELECT id, name, owner_sub AS owner,
+                  created_at AS createdAt, updated_at AS updatedAt
+           FROM workspaces WHERE id = ?`
+        )
+        .bind(id)
+        .first();
+      if (!row) return null;
+      return {
+        id: row.id,
+        name: row.name,
+        owner: row.owner ?? null,
+        createdAt: Number(row.createdAt) || 0,
+        updatedAt: Number(row.updatedAt) || 0,
+      };
+    },
+
+    async createWorkspace({ id, name, owner, ownerName }) {
+      await init();
+      const now = Date.now();
+      await db
+        .prepare(
+          `INSERT INTO workspaces (id, name, owner_sub, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?)`
+        )
+        .bind(id, name, owner, now, now)
+        .run();
+      await db
+        .prepare(
+          `INSERT OR REPLACE INTO members (workspace_id, sub, name, role, joined_at)
+           VALUES (?, ?, ?, 'owner', ?)`
+        )
+        .bind(id, owner, ownerName || "Owner", now)
+        .run();
+    },
+
+    async ensureMember(id, user) {
+      await init();
+      const row = await db
+        .prepare("SELECT role FROM members WHERE workspace_id = ? AND sub = ?")
+        .bind(id, user.sub)
+        .first();
+      if (row) return;
+      await db
+        .prepare(
+          `INSERT OR IGNORE INTO members (workspace_id, sub, name, role, joined_at)
+           VALUES (?, ?, ?, 'member', ?)`
+        )
+        .bind(id, user.sub, user.name || user.email || "Guest", Date.now())
+        .run();
+    },
+
+    async members(id) {
+      await init();
+      const { results } = await db
+        .prepare(
+          "SELECT sub, name, role FROM members WHERE workspace_id = ? ORDER BY joined_at"
+        )
+        .bind(id)
+        .all();
+      return results || [];
+    },
+
+    async files(id) {
+      await init();
+      const { results } = await db
+        .prepare("SELECT path, content FROM files WHERE workspace_id = ?")
+        .bind(id)
+        .all();
       const map = {};
       for (const row of results || []) map[row.path] = row.content;
       return map;
     },
 
-    async putFile(target, content) {
+    async putFile(id, target, content) {
       await init();
+      const now = Date.now();
       await db
         .prepare(
-          `INSERT INTO files (path, content, updated_at) VALUES (?, ?, ?)
-           ON CONFLICT(path) DO UPDATE SET content = excluded.content, updated_at = excluded.updated_at`
+          `INSERT INTO files (workspace_id, path, content, updated_at)
+           VALUES (?, ?, ?, ?)
+           ON CONFLICT(workspace_id, path) DO UPDATE SET
+             content = excluded.content,
+             updated_at = excluded.updated_at`
         )
-        .bind(target, content, Date.now())
+        .bind(id, target, content, now)
+        .run();
+      await db
+        .prepare("UPDATE workspaces SET updated_at = ? WHERE id = ?")
+        .bind(now, id)
         .run();
     },
 
-    async createFile(target) {
+    async createFile(id, target) {
       await init();
+      const now = Date.now();
       const result = await db
         .prepare(
-          `INSERT OR IGNORE INTO files (path, content, updated_at) VALUES (?, '', ?)`
+          `INSERT OR IGNORE INTO files (workspace_id, path, content, updated_at)
+           VALUES (?, ?, '', ?)`
         )
-        .bind(target, Date.now())
+        .bind(id, target, now)
         .run();
+      if ((result.meta?.changes ?? 0) > 0) {
+        await db
+          .prepare("UPDATE workspaces SET updated_at = ? WHERE id = ?")
+          .bind(now, id)
+          .run();
+      }
       return (result.meta?.changes ?? 0) > 0;
     },
 
-    async presence() {
+    async presence(id) {
       await init();
       const cutoff = Date.now() - PRESENCE_TTL;
       const { results } = await db
-        .prepare("SELECT sub, name, file, line, status FROM presence WHERE seen >= ?")
-        .bind(cutoff)
+        .prepare(
+          `SELECT sub, name, file, line, status FROM presence
+           WHERE workspace_id = ? AND seen >= ?`
+        )
+        .bind(id, cutoff)
         .all();
       return results || [];
     },
 
-    async touch(user, patch) {
+    async touch(id, user, patch) {
       await init();
       const cutoff = Date.now() - PRESENCE_TTL;
       await db.prepare("DELETE FROM presence WHERE seen < ?").bind(cutoff).run();
       const current = await db
-        .prepare("SELECT name, file, line, status FROM presence WHERE sub = ?")
-        .bind(user.sub)
+        .prepare(
+          `SELECT name, file, line, status FROM presence
+           WHERE workspace_id = ? AND sub = ?`
+        )
+        .bind(id, user.sub)
         .first();
       const row = {
         name: patch.name || current?.name || user.name || user.email || "Guest",
@@ -89,15 +328,16 @@ export function d1Store(db) {
       };
       await db
         .prepare(
-          `INSERT INTO presence (sub, name, file, line, status, seen) VALUES (?, ?, ?, ?, ?, ?)
-           ON CONFLICT(sub) DO UPDATE SET
+          `INSERT INTO presence (workspace_id, sub, name, file, line, status, seen)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(workspace_id, sub) DO UPDATE SET
              name = excluded.name,
              file = excluded.file,
              line = excluded.line,
              status = excluded.status,
              seen = excluded.seen`
         )
-        .bind(user.sub, row.name, row.file, row.line, row.status, Date.now())
+        .bind(id, user.sub, row.name, row.file, row.line, row.status, Date.now())
         .run();
     },
   };

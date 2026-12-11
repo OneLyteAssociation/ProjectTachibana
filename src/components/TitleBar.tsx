@@ -3,7 +3,7 @@ import {
   Bell,
   Check,
   Copy,
-  GitBranch,
+  LayoutGrid,
   LayoutPanelLeft,
   MessageSquarePlus,
   PanelBottom,
@@ -11,7 +11,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { useIde } from "../lib/store";
-import { workspaceName } from "../lib/files";
+import { workspacePath } from "../lib/route";
 
 type MenuItem = {
   label: string;
@@ -37,8 +37,12 @@ export function TitleBar() {
     return () => document.removeEventListener("mousedown", onDown);
   }, [ide]);
 
+  const shareLink = ide.workspace
+    ? `${window.location.origin}${workspacePath(ide.workspace.id)}`
+    : `${window.location.origin}/`;
+
   const copyLink = async () => {
-    const url = `${window.location.origin}/`;
+    const url = shareLink;
     try {
       await navigator.clipboard.writeText(url);
       setCopied(true);
@@ -139,11 +143,15 @@ export function TitleBar() {
       </div>
 
       <div className="title-center">
-        <div className="workspace-pill">
-          <GitBranch size={11} />
-          <strong>{workspaceName}</strong>
+        <button
+          className="workspace-pill"
+          onClick={ide.leaveWorkspace}
+          title="All workspaces"
+        >
+          <LayoutGrid size={11} />
+          <strong>{ide.workspace?.name ?? "workspace"}</strong>
           <span>main</span>
-        </div>
+        </button>
       </div>
 
       <div className="title-right">
@@ -214,13 +222,13 @@ export function TitleBar() {
 
         {ide.shareOpen && (
           <div className="share-pop">
-            <h4>Shared workspace</h4>
+            <h4>{ide.workspace?.name ?? "Workspace"}</h4>
             <p>
-              Everyone signed in with a Freebuff account shares these files and
-              sees every cursor. Send this link to invite someone.
+              Send this link to invite someone. They join this workspace when
+              they open it, and they see every file and every cursor here.
             </p>
             <div className="link-field">
-              <input readOnly value={`${window.location.origin}/`} />
+              <input readOnly value={shareLink} />
               <button className="btn btn-primary" onClick={copyLink}>
                 {copied ? <Check size={11} /> : <Copy size={11} />}
                 {copied ? "Copied" : "Copy"}

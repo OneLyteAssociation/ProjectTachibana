@@ -11,10 +11,11 @@ export function SignIn({ configured }: { configured: boolean }) {
           <img className="brand-logo" src="/wordmark.svg" alt="project tachibana" />
         </div>
 
-        <h1>One workspace. Every person in it.</h1>
+        <h1>Every project. Every person in it.</h1>
         <p className="signin-lede">
-          An AI first, collaborative editor. Sign in to open the shared
-          workspace. Every file you create appears for everyone else at once.
+          An AI first, collaborative editor. Sign in to open your workspaces,
+          or make a new one. Every file you create appears for the people in
+          that workspace at once.
         </p>
 
         <ul className="signin-points">

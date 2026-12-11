@@ -2,8 +2,6 @@
 // use this module; only the store behind it differs.
 import { isSameOriginRequest } from "@freebuff/auth";
 
-export const workspaceName = "tachibana-web";
-
 const COLORS = [
   "#4ec9b0",
   "#c586c0",
@@ -14,6 +12,8 @@ const COLORS = [
   "#d2a8ff",
   "#7ee787",
 ];
+
+const MAX_NAME = 60;
 
 export const json = (value, status = 200) =>
   new Response(JSON.stringify(value), {
@@ -79,6 +79,25 @@ export function cleanPath(value) {
   return trimmed;
 }
 
+function cleanName(value) {
+  if (typeof value !== "string") return null;
+  const name = value.trim().replace(/\s+/g, " ");
+  if (!name || name.length > MAX_NAME) return null;
+  if (/[\u0000-\u001f\u007f]/.test(name)) return null;
+  return name;
+}
+
+function newWorkspaceId(name) {
+  const slug =
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 24) || "workspace";
+  const tail = crypto.randomUUID().replace(/-/g, "").slice(0, 5);
+  return `${slug}-${tail}`;
+}
+
 async function readBody(request) {
   const text = await request.text();
   if (text.length > 1_000_000) return null;
@@ -92,25 +111,54 @@ async function readBody(request) {
 
 /**
  * store: {
- *   files(): Promise<Record<string, string>>,
- *   putFile(path, content): Promise<void>,
- *   createFile(path): Promise<boolean>,
- *   presence(): Promise<Array<{sub, name, file, line, status}>>,
- *   touch(user, patch): Promise<void>
+ *   listWorkspaces(sub): Promise<Array<{id, name, owner, files, members}>>,
+ *   getWorkspace(id): Promise<{id, name, owner, createdAt, updatedAt} | null>,
+ *   createWorkspace({ id, name, owner, ownerName }): Promise<void>,
+ *   ensureMember(id, user): Promise<void>,
+ *   members(id): Promise<Array<{ sub, name, role }>>,
+ *   files(id): Promise<Record<string, string>>,
+ *   putFile(id, path, content): Promise<void>,
+ *   createFile(id, path): Promise<boolean>,
+ *   presence(id): Promise<Array<{sub, name, file, line, status}>>,
+ *   touch(id, user, patch): Promise<void>
  * }
  */
 export function createApi({ store, origin }) {
   return async function handle(request, user) {
     const url = new URL(request.url);
     const route = url.pathname;
+    const me = meOf(user);
+
+    if (route === "/api/workspaces" && request.method === "GET") {
+      const workspaces = await store.listWorkspaces(user.sub);
+      return json({ you: me, workspaces });
+    }
 
     if (route === "/api/state" && request.method === "GET") {
-      const [files, rows] = await Promise.all([store.files(), store.presence()]);
+      const id = url.searchParams.get("workspace") || "";
+      const workspace = await store.getWorkspace(id);
+      if (!workspace) {
+        return json({ error: "That workspace does not exist." }, 404);
+      }
+      await store.ensureMember(id, user);
+      const [files, rows, members] = await Promise.all([
+        store.files(id),
+        store.presence(id),
+        store.members(id),
+      ]);
       return json({
-        workspace: workspaceName,
+        workspace: {
+          id: workspace.id,
+          name: workspace.name,
+          owner: workspace.owner,
+          role: workspace.owner === user.sub ? "owner" : "member",
+          createdAt: workspace.createdAt,
+          updatedAt: workspace.updatedAt,
+        },
+        members,
         files,
         presence: rows.map(decorate),
-        you: meOf(user),
+        you: me,
       });
     }
 
@@ -123,6 +171,46 @@ export function createApi({ store, origin }) {
     const body = await readBody(request);
     if (!body) return json({ error: "Bad request body" }, 400);
 
+    if (route === "/api/workspaces") {
+      const name = cleanName(body.name);
+      if (!name) {
+        return json(
+          { error: "Use a name of 1 to 60 characters." },
+          400
+        );
+      }
+      const id = newWorkspaceId(name);
+      const now = Date.now();
+      await store.createWorkspace({
+        id,
+        name,
+        owner: user.sub,
+        ownerName: displayName(user),
+      });
+      return json(
+        {
+          workspace: {
+            id,
+            name,
+            owner: user.sub,
+            role: "owner",
+            files: 0,
+            members: 1,
+            createdAt: now,
+            updatedAt: now,
+          },
+        },
+        201
+      );
+    }
+
+    const workspaceId = typeof body.workspace === "string" ? body.workspace : "";
+    const workspace = await store.getWorkspace(workspaceId);
+    if (!workspace) {
+      return json({ error: "That workspace does not exist." }, 404);
+    }
+    await store.ensureMember(workspaceId, user);
+
     if (route === "/api/file") {
       const target = cleanPath(body.path);
       if (!target || typeof body.content !== "string") {
@@ -131,21 +219,21 @@ export function createApi({ store, origin }) {
       if (body.content.length > 500_000) {
         return json({ error: "File is too large" }, 413);
       }
-      await store.putFile(target, body.content);
+      await store.putFile(workspaceId, target, body.content);
       return json({ ok: true });
     }
 
     if (route === "/api/file/create") {
       const target = cleanPath(body.path);
       if (!target) return json({ error: "Use a name like src/hello.ts" }, 400);
-      const created = await store.createFile(target);
+      const created = await store.createFile(workspaceId, target);
       if (!created) return json({ error: "That file exists" }, 409);
       return json({ ok: true, path: target });
     }
 
     if (route === "/api/presence") {
       const line = Number(body.line);
-      await store.touch(user, {
+      await store.touch(workspaceId, user, {
         name: displayName(user),
         file: typeof body.file === "string" ? body.file : "",
         line: Number.isFinite(line) ? Math.max(1, Math.round(line)) : 1,

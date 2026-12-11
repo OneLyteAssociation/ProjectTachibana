@@ -1,7 +1,5 @@
-// The shared workspace starts empty. These helpers only read what the
-// server sends, or turn a path into a label and a tree.
-
-export const workspaceName = "tachibana-web";
+// These helpers only read what the server sends, or turn a path into a
+// label and a tree.
 
 export type TreeNode = {
   name: string;
