@@ -10,7 +10,10 @@ function bootLines(ide: ReturnType<typeof useIde>): Line[] {
     Boolean
   );
   return [
-    { text: "tachibana shell 0.5.0 · workspace tachibana-web", tone: "dim" },
+    {
+      text: `tachibana shell 0.5.0 · workspace ${ide.workspace?.name ?? "workspace"}`,
+      tone: "dim",
+    },
     {
       text: `Presence: ${people.length ? people.join(", ") : "no one else"} in this session.`,
       tone: "ok",
@@ -65,6 +68,7 @@ export function BottomPanel() {
 
 function Terminal() {
   const ide = useIde();
+  const home = `~/${ide.workspace?.name ?? "workspace"}`;
   const [lines, setLines] = useState<Line[]>(() => bootLines(ide));
   const [draft, setDraft] = useState("");
   const [history, setHistory] = useState<string[]>([]);
@@ -82,7 +86,7 @@ function Terminal() {
   const run = (raw: string) => {
     const command = raw.trim();
     if (!command) return;
-    push({ text: `~/tachibana-web $ ${command}` });
+    push({ text: `${home} $ ${command}` });
     setHistory((list) => [...list, command]);
     setHistoryAt(null);
     setDraft("");
@@ -181,7 +185,7 @@ function Terminal() {
       ))}
 
       <div className="term-input-row">
-        <span className="term-prompt">~/tachibana-web&nbsp;$&nbsp;</span>
+        <span className="term-prompt">{home}&nbsp;$&nbsp;</span>
         <input
           ref={input}
           className="term-input"

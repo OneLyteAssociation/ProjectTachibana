@@ -1,4 +1,4 @@
-// Client helpers for the shared workspace. The server owns the files.
+// Client helpers for workspaces. The server owns the files.
 
 export type PresenceRow = {
   id: string;
@@ -20,40 +20,132 @@ export type Me = {
   color: string;
 };
 
+export type WorkspaceSummary = {
+  id: string;
+  name: string;
+  owner: string | null;
+  role: "owner" | "member";
+  files: number;
+  members: number;
+  createdAt: number;
+  updatedAt: number;
+};
+
+export type WorkspaceInfo = {
+  id: string;
+  name: string;
+  owner: string | null;
+  role: "owner" | "member";
+  createdAt: number;
+  updatedAt: number;
+};
+
+export type Member = { sub: string; name: string; role: string };
+
+// Same palette as the server, so an avatar keeps its color when the
+// workspace state has not arrived yet.
+const COLORS = [
+  "#4ec9b0",
+  "#c586c0",
+  "#6cb6ff",
+  "#e8d66b",
+  "#ff8f6b",
+  "#8fd16a",
+  "#d2a8ff",
+  "#7ee787",
+];
+
+export function meFromSession(user: {
+  sub: string;
+  name?: string;
+  email?: string;
+  picture?: string;
+}): Me {
+  const name = (user.name || user.email?.split("@")[0] || "Guest").trim();
+  const parts = name.split(/\s+/).filter(Boolean);
+  const initials =
+    parts.length === 0
+      ? "?"
+      : parts.length === 1
+        ? parts[0].slice(0, 2).toUpperCase()
+        : (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+  let hash = 0;
+  for (const char of user.sub) hash = (hash * 31 + (char.codePointAt(0) ?? 0)) % 9973;
+  return {
+    id: user.sub,
+    name,
+    email: user.email || "",
+    picture: user.picture || "",
+    initials,
+    color: COLORS[hash % COLORS.length],
+  };
+}
+
 export type WorkspaceState = {
-  workspace: string;
+  workspace: WorkspaceInfo;
+  members: Member[];
   files: Record<string, string>;
   presence: PresenceRow[];
   you: Me;
 };
 
 async function post(path: string, body: unknown) {
-  const response = await fetch(path, {
+  return fetch(path, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
-  return response;
 }
 
-export async function loadState(): Promise<WorkspaceState | null> {
-  const response = await fetch("/api/state", { cache: "no-store" });
+export async function loadWorkspaces(): Promise<{
+  you: Me;
+  workspaces: WorkspaceSummary[];
+} | null> {
+  const response = await fetch("/api/workspaces", { cache: "no-store" });
+  if (!response.ok) return null;
+  return (await response.json()) as { you: Me; workspaces: WorkspaceSummary[] };
+}
+
+export async function loadState(id: string): Promise<WorkspaceState | null> {
+  const response = await fetch(`/api/state?workspace=${encodeURIComponent(id)}`, {
+    cache: "no-store",
+  });
   if (!response.ok) return null;
   return (await response.json()) as WorkspaceState;
 }
 
-export function saveFile(path: string, content: string) {
-  return post("/api/file", { path, content });
+export async function createWorkspace(
+  name: string
+): Promise<{ ok: true; workspace: WorkspaceSummary } | { ok: false; error: string }> {
+  try {
+    const response = await post("/api/workspaces", { name });
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data?.workspace) {
+      const message =
+        response.status === 400
+          ? "Use a name of 1 to 60 characters."
+          : "The server refused the workspace.";
+      return { ok: false, error: message };
+    }
+    return { ok: true, workspace: data.workspace as WorkspaceSummary };
+  } catch {
+    return { ok: false, error: "The server did not answer." };
+  }
 }
 
-export function createFile(path: string) {
-  return post("/api/file/create", { path });
+export function saveFile(workspace: string, path: string, content: string) {
+  return post("/api/file", { workspace, path, content });
+}
+
+export function createFile(workspace: string, path: string) {
+  return post("/api/file/create", { workspace, path });
 }
 
 export function reportPresence(
+  workspace: string,
   file: string,
   line: number,
   status: "editing" | "viewing" | "idle"
 ) {
-  return post("/api/presence", { file, line, status });
+  return post("/api/presence", { workspace, file, line, status });
 }

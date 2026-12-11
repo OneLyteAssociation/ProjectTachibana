@@ -128,7 +128,7 @@ function Explorer() {
 
       <div className="workspace-row">
         <ChevronDown size={11} />
-        tachibana-web
+        {ide.workspace?.name ?? "workspace"}
       </div>
       {rows.map(({ node, depth }) => {
         const isFolder = node.kind === "folder";

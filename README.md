@@ -3,15 +3,17 @@
 
 An AI-first, collaborative IDE for the browser. The layout recalls VS Code: a
 title bar, an activity bar, a file explorer, editor tabs, a bottom panel and a
-status bar. Every signed-in person shares one workspace, and an assistant reads
-the same files.
+status bar. You sign in, pick a workspace, and an assistant reads the files in
+it.
 
 Live: https://tachibana.freebuff.site
 
 ## What it does
 
-- **One shared workspace.** Files live on the server. Everyone sees the same
-  tree and the same buffers.
+- **Workspaces for each project.** The site opens on a grid of the workspaces
+  you own or joined. Make a new one in the grid and start with no files.
+- **Files live on the server.** Everyone in a workspace sees the same tree and
+  the same buffers.
 - **Real presence.** The app shows who is signed in, which file they have open,
   their cursor line and their editing state.
 - **AI edits with review.** The assistant answers with a proposal. You see a
@@ -94,10 +96,16 @@ same origin.
 
 | Route | Purpose |
 | --- | --- |
-| `GET /api/state` | Workspace name, all files, presence, and the current user |
-| `POST /api/file` | Save one file: `{ path, content }` |
-| `POST /api/file/create` | Create an empty file: `{ path }` |
-| `POST /api/presence` | Heartbeat: `{ file, line, status }` |
+| `GET /api/workspaces` | Your workspaces, with file and member counts, plus your profile |
+| `POST /api/workspaces` | Make a workspace: `{ name }` |
+| `GET /api/state?workspace=<id>` | One workspace: files, presence, members, you |
+| `POST /api/file` | Save one file: `{ workspace, path, content }` |
+| `POST /api/file/create` | Create an empty file: `{ workspace, path }` |
+| `POST /api/presence` | Heartbeat: `{ workspace, file, line, status }` |
+
+The page routes are `/` for the grid and `/w/<id>` for one workspace. A
+signed-in person who opens a workspace link joins it, and then sees it in the
+grid.
 
 `/auth/freebuff/*` is served by `@freebuff/auth`:
 
@@ -105,15 +113,17 @@ same origin.
 - `GET /auth/freebuff/signin` starts the redirect to Freebuff.
 - `POST /auth/freebuff/signout` ends the session.
 
-Limits: a path is at most 200 characters and uses letters, digits, `_@.-/ `.
-A file is at most 500 KB. A body is at most 1 MB.
+Limits: a workspace name is 1 to 60 characters. A path is at most 200
+characters and uses letters, digits, `_@.-/ `. A file is at most 500 KB. A body
+is at most 1 MB.
 
 ## How presence stays cheap
 
-There is no WebSocket in the deployed build. The client polls `GET /api/state`
-every 3 seconds and sends a presence heartbeat every 30 seconds. A person who
-sends no heartbeat for 90 seconds drops off the list. This keeps the database
-writes low enough for a free tier.
+There is no WebSocket in the deployed build. The client polls
+`GET /api/state?workspace=<id>` every 3 seconds and sends a presence heartbeat
+every 30 seconds. A person who sends no heartbeat for 90 seconds drops off the
+list. Presence belongs to one workspace, so people in other workspaces never
+appear. This keeps the database writes low enough for a free tier.
 
 ## Project layout
 
@@ -124,11 +134,12 @@ public/
   favicon.svg         "pj / tb" app icon
 src/
   App.tsx             shell, keyboard shortcuts, sign-in gate
-  components/         title bar, activity bar, sidebar, editor, AI panel, ...
+  components/         workspace grid, title bar, sidebar, editor, AI panel, ...
   lib/
     store.tsx         app state, polling, presence, AI requests
     ai.ts             OpenRouter call, answer parsing, line diff
-    collab.ts         API client
+    collab.ts         API client for workspaces and files
+    route.ts          the two page routes, `/` and `/w/<id>`
     settings.ts       OpenRouter key and model on this device
     files.ts          tree building and language names
   styles/globals.css  design tokens and all styles
@@ -161,7 +172,10 @@ The platform supplies three variables on deploy:
 - `FREEBUFF_ISSUER`
 - `APP_ORIGIN`
 
-The D1 database is bound as `DB`. Tables are created on the first request.
+The D1 database is bound as `DB`. Tables are created on the first request. A
+database from the first release, with one flat `files` table, is moved into a
+shared workspace called `tachibana-web` the first time the new code runs. That
+workspace stays open to everyone, so old files stay reachable.
 
 `worker/index.js` sends `/api/*` and `/auth/freebuff/*` to the API and every
 other request to the static files.
@@ -177,6 +191,7 @@ other request to the static files.
 
 ## Known limits
 
+- Workspaces cannot be renamed or deleted yet.
 - Files cannot be renamed or deleted yet.
 - The assistant is not streamed. The answer arrives in one piece.
 - Presence is polled, so a collaborator can appear a few seconds late.

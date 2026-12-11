@@ -19,12 +19,19 @@ import { languageOf } from "./files";
 import { DEFAULT_MODEL, readKey, readModel, writeKey, writeModel } from "./settings";
 import {
   createFile as createFileRequest,
+  createWorkspace as createWorkspaceRequest,
   loadState,
+  loadWorkspaces,
+  meFromSession,
   reportPresence,
   saveFile,
   type Me,
   type PresenceRow,
+  type WorkspaceInfo,
+  type WorkspaceSummary,
+  type WorkspaceState,
 } from "./collab";
+import { navigate, readRoute, workspacePath } from "./route";
 
 export type ViewId = "explorer" | "search" | "git" | "extensions";
 export type PanelTab = "terminal" | "problems" | "output";
@@ -47,6 +54,10 @@ type IdeState = {
   shareOpen: boolean;
   newFileOpen: boolean;
   me: Me | null;
+  workspace: WorkspaceInfo | null;
+  workspaces: WorkspaceSummary[];
+  workspacesLoading: boolean;
+  missing: boolean;
   configured: boolean;
   loading: boolean;
   error: string | null;
@@ -76,6 +87,10 @@ type IdeActions = {
   newChat: () => void;
   setApiKey: (value: string) => void;
   setModel: (value: string) => void;
+  enterWorkspace: (id: string) => void;
+  leaveWorkspace: () => void;
+  createWorkspace: (name: string) => Promise<string | null>;
+  refreshWorkspaces: () => void;
 };
 
 const IdeContext = createContext<(IdeState & IdeActions) | null>(null);
@@ -87,6 +102,11 @@ export function IdeProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [apiKey, setApiKeyState] = useState(() => readKey());
   const [model, setModelState] = useState(() => readModel());
+
+  const [workspace, setWorkspace] = useState<WorkspaceInfo | null>(null);
+  const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>([]);
+  const [workspacesLoading, setWorkspacesLoading] = useState(false);
+  const [missing, setMissing] = useState(false);
 
   const [files, setFiles] = useState<Record<string, string>>({});
   const [baseline, setBaseline] = useState<Record<string, string>>({});
@@ -109,8 +129,53 @@ export function IdeProvider({ children }: { children: ReactNode }) {
   const timers = useRef(new Map<string, number>());
   const activity = useRef(0);
   const abort = useRef<AbortController | null>(null);
+  const workspaceRef = useRef<string | null>(null);
 
-  // Sign in with Freebuff, then load the shared workspace.
+  useEffect(() => {
+    workspaceRef.current = workspace?.id ?? null;
+  }, [workspace]);
+
+  const applyState = useCallback((state: WorkspaceState) => {
+    setWorkspace(state.workspace);
+    setMe(state.you);
+    setFiles(state.files);
+    setBaseline(state.files);
+    setPeople(state.presence);
+    setMissing(false);
+  }, []);
+
+  const refreshWorkspaces = useCallback(async () => {
+    setWorkspacesLoading(true);
+    const data = await loadWorkspaces();
+    setWorkspacesLoading(false);
+    if (!data) return;
+    setMe(data.you);
+    setWorkspaces(data.workspaces);
+  }, []);
+
+  const openWorkspace = useCallback(
+    async (id: string) => {
+      const state = await loadState(id);
+      if (!state) {
+        setWorkspace(null);
+        setMissing(true);
+        void refreshWorkspaces();
+        return;
+      }
+      pending.current.clear();
+      timers.current.forEach((timer) => window.clearTimeout(timer));
+      timers.current.clear();
+      applyState(state);
+      setOpenTabs([]);
+      setActiveTab(null);
+      setNewFileOpen(false);
+      setPaletteOpen(false);
+      setChat([welcomeMessage(state.you.name)]);
+    },
+    [applyState, refreshWorkspaces]
+  );
+
+  // Sign in with Freebuff, then open the route: the list or one workspace.
   useEffect(() => {
     let alive = true;
 
@@ -124,24 +189,21 @@ export function IdeProvider({ children }: { children: ReactNode }) {
           setLoading(false);
           return;
         }
+        // Show the person at once, so a broken workspace link still lands
+        // on the grid instead of the sign-in card.
+        setMe(meFromSession(session.user));
 
-        const state = await loadState();
-        if (!alive) return;
-        if (!state) {
-          setError("The workspace did not answer. Reload the page.");
-          setLoading(false);
-          return;
+        const route = readRoute();
+        if (route.kind === "workspace") {
+          await openWorkspace(route.id);
+        } else {
+          await refreshWorkspaces();
         }
-
-        setFiles(state.files);
-        setBaseline(state.files);
-        setPeople(state.presence);
-        setMe(state.you);
-        setChat([welcomeMessage(state.you.name)]);
+        if (!alive) return;
         setLoading(false);
       } catch {
         if (!alive) return;
-        setError("The workspace did not answer. Reload the page.");
+        setError("The server did not answer. Reload the page.");
         setLoading(false);
       }
     })();
@@ -149,16 +211,63 @@ export function IdeProvider({ children }: { children: ReactNode }) {
     return () => {
       alive = false;
     };
+  }, [openWorkspace, refreshWorkspaces]);
+
+  // Follow browser back and forward, and the links inside the app.
+  useEffect(() => {
+    const onRoute = () => {
+      const route = readRoute();
+      if (route.kind === "workspace") {
+        void openWorkspace(route.id);
+        return;
+      }
+      setWorkspace(null);
+      setMissing(false);
+      setFiles({});
+      setBaseline({});
+      setPeople([]);
+      setOpenTabs([]);
+      setActiveTab(null);
+      setChat([]);
+      void refreshWorkspaces();
+    };
+    window.addEventListener("tachibana:route", onRoute);
+    return () => window.removeEventListener("tachibana:route", onRoute);
+  }, [openWorkspace, refreshWorkspaces]);
+
+  const enterWorkspace = useCallback(
+    (id: string) => {
+      navigate(workspacePath(id));
+    },
+    []
+  );
+
+  const leaveWorkspace = useCallback(() => {
+    navigate("/");
+  }, []);
+
+  const createWorkspace = useCallback(async (raw: string) => {
+    const name = raw.trim();
+    if (!name) return "Give the workspace a name";
+    const result = await createWorkspaceRequest(name);
+    if (!result.ok) return result.error;
+    setWorkspaces((list) => [
+      result.workspace,
+      ...list.filter((item) => item.id !== result.workspace.id),
+    ]);
+    navigate(workspacePath(result.workspace.id));
+    return null;
   }, []);
 
   // Pull the workspace so files and cursors from other people arrive.
   // A local edit that is not saved yet wins over the copy on the server.
   useEffect(() => {
-    if (!me) return;
+    const id = workspace?.id;
+    if (!me || !id) return;
     let alive = true;
 
     const pull = async () => {
-      const state = await loadState();
+      const state = await loadState(id);
       if (!alive || !state) return;
       setPeople(state.presence);
       const merge = (current: Record<string, string>) => {
@@ -174,24 +283,25 @@ export function IdeProvider({ children }: { children: ReactNode }) {
     };
 
     void pull();
-    const id = window.setInterval(() => void pull(), 3000);
+    const id2 = window.setInterval(() => void pull(), 3000);
     return () => {
       alive = false;
-      window.clearInterval(id);
+      window.clearInterval(id2);
     };
-  }, [me]);
+  }, [me, workspace?.id]);
 
   // Tell the other people where the cursor is.
   useEffect(() => {
-    if (!me) return;
+    const id = workspace?.id;
+    if (!me || !id) return;
     const send = () => {
       const status = Date.now() - activity.current < 5000 ? "editing" : "viewing";
-      void reportPresence(activeTab ?? "", cursor.line, status).catch(() => {});
+      void reportPresence(id, activeTab ?? "", cursor.line, status).catch(() => {});
     };
     send();
-    const id = window.setInterval(send, 30000);
-    return () => window.clearInterval(id);
-  }, [me, activeTab, cursor.line]);
+    const timer = window.setInterval(send, 30000);
+    return () => window.clearInterval(timer);
+  }, [me, workspace?.id, activeTab, cursor.line]);
 
   useEffect(() => {
     const saved = timers.current;
@@ -226,8 +336,10 @@ export function IdeProvider({ children }: { children: ReactNode }) {
 
     const id = window.setTimeout(async () => {
       timers.current.delete(path);
+      const target = workspaceRef.current;
+      if (!target) return;
       try {
-        const response = await saveFile(path, content);
+        const response = await saveFile(target, path, content);
         if (!response.ok) return;
         pending.current.delete(path);
         setBaseline((all) => (all[path] === content ? all : { ...all, [path]: content }));
@@ -241,9 +353,11 @@ export function IdeProvider({ children }: { children: ReactNode }) {
   const createFile = useCallback(
     async (raw: string) => {
       const name = raw.trim().replace(/^\/+/, "");
+      const target = workspaceRef.current;
       if (!name) return "Enter a file name";
+      if (!target) return "Open a workspace first";
       try {
-        const response = await createFileRequest(name);
+        const response = await createFileRequest(target, name);
         if (response.status === 409) return "That file already exists";
         if (response.status === 400) return "Use a name like src/hello.ts";
         if (!response.ok) return "The server refused the file";
@@ -457,9 +571,15 @@ export function IdeProvider({ children }: { children: ReactNode }) {
       shareOpen,
       newFileOpen,
       me,
+      workspace,
+      workspaces,
+      workspacesLoading,
+      missing,
       configured,
       loading,
       error,
+      apiKey,
+      model,
       openFile,
       closeTab,
       updateFile,
@@ -479,10 +599,12 @@ export function IdeProvider({ children }: { children: ReactNode }) {
       setAbout,
       setShare,
       newChat,
-      apiKey,
-      model,
       setApiKey,
       setModel,
+      enterWorkspace,
+      leaveWorkspace,
+      createWorkspace,
+      refreshWorkspaces,
     }),
     [
       files,
@@ -502,9 +624,15 @@ export function IdeProvider({ children }: { children: ReactNode }) {
       shareOpen,
       newFileOpen,
       me,
+      workspace,
+      workspaces,
+      workspacesLoading,
+      missing,
       configured,
       loading,
       error,
+      apiKey,
+      model,
       openFile,
       closeTab,
       updateFile,
@@ -528,6 +656,10 @@ export function IdeProvider({ children }: { children: ReactNode }) {
       model,
       setApiKey,
       setModel,
+      enterWorkspace,
+      leaveWorkspace,
+      createWorkspace,
+      refreshWorkspaces,
     ]
   );
 
