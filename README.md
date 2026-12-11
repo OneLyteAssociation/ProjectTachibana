@@ -5,7 +5,7 @@ title bar, an activity bar, a file explorer, editor tabs, a bottom panel and a
 status bar. Every signed-in person shares one workspace, and an assistant reads
 the same files.
 
-Live: https://project-tachibana-a19x7g.freebuff.site
+Live: https://tachibana.freebuff.site
 
 ## What it does
 
