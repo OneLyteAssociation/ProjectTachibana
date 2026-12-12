@@ -25,6 +25,7 @@ import {
   meFromSession,
   reportPresence,
   saveFile,
+  saveFileKeepalive,
   type Me,
   type PresenceRow,
   type WorkspaceInfo,
@@ -125,8 +126,12 @@ export function IdeProvider({ children }: { children: ReactNode }) {
   const [shareOpen, setShareOpen] = useState(false);
   const [newFileOpen, setNewFileOpen] = useState(false);
 
-  const pending = useRef(new Map<string, string>());
+  // Edits that wait for the save timer. Each one remembers its workspace,
+  // so a flush can still reach the right one after a move.
+  const pending = useRef(new Map<string, { workspace: string; content: string }>());
   const timers = useRef(new Map<string, number>());
+  // The text of each save that is on its way now, so one edit goes out once.
+  const inFlight = useRef(new Map<string, string>());
   const activity = useRef(0);
   const abort = useRef<AbortController | null>(null);
   const workspaceRef = useRef<string | null>(null);
@@ -134,6 +139,44 @@ export function IdeProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     workspaceRef.current = workspace?.id ?? null;
   }, [workspace]);
+
+  // One save at a time for a file. The same text never goes out twice.
+  const sendSave = useCallback(async (workspace: string, path: string, content: string) => {
+    const key = `${workspace}\u0000${path}`;
+    if (inFlight.current.get(key) === content) return true;
+    inFlight.current.set(key, content);
+    try {
+      const response = await saveFile(workspace, path, content);
+      if (!response.ok) return false;
+      setBaseline((all) => (all[path] === content ? all : { ...all, [path]: content }));
+      return true;
+    } catch {
+      return false;
+    } finally {
+      if (inFlight.current.get(key) === content) inFlight.current.delete(key);
+    }
+  }, []);
+
+  // Send every waiting edit now, and let the timers go. Call this before
+  // the workspace closes, or the last keystrokes are lost.
+  const flushSaves = useCallback(async () => {
+    const entries = [...pending.current.entries()];
+    if (entries.length === 0) return;
+    timers.current.forEach((timer) => window.clearTimeout(timer));
+    timers.current.clear();
+    // Take the entries away first, so a save timer that already started
+    // sees that its work is done.
+    for (const [path, entry] of entries) {
+      if (pending.current.get(path)?.content === entry.content) pending.current.delete(path);
+    }
+    await Promise.all(
+      entries.map(async ([path, entry]) => {
+        const sent = await sendSave(entry.workspace, path, entry.content);
+        // Put the text back when it did not arrive, so a later try keeps it.
+        if (!sent && !pending.current.has(path)) pending.current.set(path, entry);
+      })
+    );
+  }, [sendSave]);
 
   const applyState = useCallback((state: WorkspaceState) => {
     setWorkspace(state.workspace);
@@ -155,6 +198,8 @@ export function IdeProvider({ children }: { children: ReactNode }) {
 
   const openWorkspace = useCallback(
     async (id: string) => {
+      // Finish the edits of the workspace we are on before we swap it out.
+      await flushSaves();
       const state = await loadState(id);
       if (!state) {
         setWorkspace(null);
@@ -172,7 +217,7 @@ export function IdeProvider({ children }: { children: ReactNode }) {
       setPaletteOpen(false);
       setChat([welcomeMessage(state.you.name)]);
     },
-    [applyState, refreshWorkspaces]
+    [applyState, flushSaves, refreshWorkspaces]
   );
 
   // Sign in with Freebuff, then open the route: the list or one workspace.
@@ -221,6 +266,7 @@ export function IdeProvider({ children }: { children: ReactNode }) {
         void openWorkspace(route.id);
         return;
       }
+      void flushSaves();
       setWorkspace(null);
       setMissing(false);
       setFiles({});
@@ -233,7 +279,7 @@ export function IdeProvider({ children }: { children: ReactNode }) {
     };
     window.addEventListener("tachibana:route", onRoute);
     return () => window.removeEventListener("tachibana:route", onRoute);
-  }, [openWorkspace, refreshWorkspaces]);
+  }, [flushSaves, openWorkspace, refreshWorkspaces]);
 
   const enterWorkspace = useCallback(
     (id: string) => {
@@ -242,9 +288,11 @@ export function IdeProvider({ children }: { children: ReactNode }) {
     []
   );
 
-  const leaveWorkspace = useCallback(() => {
+  const leaveWorkspace = useCallback(async () => {
+    // Wait for the last edits, then show the list.
+    await flushSaves();
     navigate("/");
-  }, []);
+  }, [flushSaves]);
 
   const createWorkspace = useCallback(async (raw: string) => {
     const name = raw.trim();
@@ -308,6 +356,22 @@ export function IdeProvider({ children }: { children: ReactNode }) {
     return () => saved.forEach((id) => window.clearTimeout(id));
   }, []);
 
+  // The tab itself is closing: hand the waiting edits to the browser, which
+  // finishes them after the page is gone.
+  useEffect(() => {
+    const flush = () => {
+      if (pending.current.size === 0) return;
+      timers.current.forEach((timer) => window.clearTimeout(timer));
+      timers.current.clear();
+      for (const [path, entry] of pending.current) {
+        void saveFileKeepalive(entry.workspace, path, entry.content).catch(() => {});
+      }
+      pending.current.clear();
+    };
+    window.addEventListener("pagehide", flush);
+    return () => window.removeEventListener("pagehide", flush);
+  }, []);
+
   const openFile = useCallback((path: string) => {
     setOpenTabs((tabs) => (tabs.includes(path) ? tabs : [...tabs, path]));
     setActiveTab(path);
@@ -328,27 +392,25 @@ export function IdeProvider({ children }: { children: ReactNode }) {
 
   const updateFile = useCallback((path: string, content: string) => {
     setFiles((all) => ({ ...all, [path]: content }));
-    pending.current.set(path, content);
     activity.current = Date.now();
+
+    const target = workspaceRef.current;
+    if (!target) return;
+    pending.current.set(path, { workspace: target, content });
 
     const waiting = timers.current.get(path);
     if (waiting) window.clearTimeout(waiting);
 
     const id = window.setTimeout(async () => {
       timers.current.delete(path);
-      const target = workspaceRef.current;
-      if (!target) return;
-      try {
-        const response = await saveFile(target, path, content);
-        if (!response.ok) return;
-        pending.current.delete(path);
-        setBaseline((all) => (all[path] === content ? all : { ...all, [path]: content }));
-      } catch {
-        // The buffer keeps the text. The next edit tries again.
-      }
+      // A flush already sent this text.
+      if (pending.current.get(path)?.content !== content) return;
+      const sent = await sendSave(target, path, content);
+      // Keep the text when the save failed. The next edit tries again.
+      if (sent && pending.current.get(path)?.content === content) pending.current.delete(path);
     }, 180);
     timers.current.set(path, id);
-  }, []);
+  }, [sendSave]);
 
   const createFile = useCallback(
     async (raw: string) => {
