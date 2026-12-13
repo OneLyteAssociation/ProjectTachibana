@@ -137,6 +137,16 @@ export function saveFile(workspace: string, path: string, content: string) {
   return post("/api/file", { workspace, path, content });
 }
 
+// The page is closing: the browser must finish this after the tab is gone.
+export function saveFileKeepalive(workspace: string, path: string, content: string) {
+  return fetch("/api/file", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ workspace, path, content }),
+    keepalive: true,
+  });
+}
+
 export function createFile(workspace: string, path: string) {
   return post("/api/file/create", { workspace, path });
 }

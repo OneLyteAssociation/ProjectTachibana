@@ -69,7 +69,8 @@ export function BottomPanel() {
 function Terminal() {
   const ide = useIde();
   const home = `~/${ide.workspace?.name ?? "workspace"}`;
-  const [lines, setLines] = useState<Line[]>(() => bootLines(ide));
+  const [boot] = useState<Line[]>(() => bootLines(ide));
+  const lines: Line[] = [...boot, ...ide.termLines];
   const [draft, setDraft] = useState("");
   const [history, setHistory] = useState<string[]>([]);
   const [historyAt, setHistoryAt] = useState<number | null>(null);
@@ -79,9 +80,9 @@ function Terminal() {
   useEffect(() => {
     const node = scroller.current;
     if (node) node.scrollTop = node.scrollHeight;
-  }, [lines]);
+  }, [ide.termLines]);
 
-  const push = (...next: Line[]) => setLines((all) => [...all, ...next]);
+  const push = (...next: Line[]) => ide.pushTermLines(next);
 
   const run = (raw: string) => {
     const command = raw.trim();
@@ -99,11 +100,15 @@ function Terminal() {
         push(
           { text: "  ls              list workspace files", tone: "dim" },
           { text: "  cat <path>      print a file", tone: "dim" },
+          { text: "  run [path]      run a file in the browser", tone: "dim" },
           { text: "  git status      show changed files", tone: "dim" },
           { text: "  npm run dev     start the dev server", tone: "dim" },
           { text: "  ai <question>   ask the assistant, opens the panel", tone: "dim" },
           { text: "  clear           clear the terminal", tone: "dim" }
         );
+        break;
+      case "run":
+        ide.runActiveFile(argument || ide.activeTab || undefined);
         break;
       case "ls":
         push({ text: Object.keys(ide.files).join("  "), tone: "dim" });
@@ -152,7 +157,7 @@ function Terminal() {
         push({ text: `→ sent to Tachibana: "${argument}"`, tone: "ai" });
         break;
       case "clear":
-        setLines([]);
+        ide.clearTermLines();
         break;
       default:
         push({ text: `zsh: command not found: ${head}`, tone: "err" });

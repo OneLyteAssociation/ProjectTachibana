@@ -16,6 +16,7 @@ import {
   type Proposal,
 } from "./ai";
 import { languageOf } from "./files";
+import { runSource } from "./run";
 import { DEFAULT_MODEL, readKey, readModel, writeKey, writeModel } from "./settings";
 import {
   createFile as createFileRequest,
@@ -25,6 +26,7 @@ import {
   meFromSession,
   reportPresence,
   saveFile,
+  saveFileKeepalive,
   type Me,
   type PresenceRow,
   type WorkspaceInfo,
@@ -35,6 +37,7 @@ import { navigate, readRoute, workspacePath } from "./route";
 
 export type ViewId = "explorer" | "search" | "git" | "extensions";
 export type PanelTab = "terminal" | "problems" | "output";
+export type TerminalLine = { text: string; tone?: "dim" | "ok" | "err" | "ai" };
 
 type IdeState = {
   files: Record<string, string>;
@@ -46,6 +49,8 @@ type IdeState = {
   aiOpen: boolean;
   panelOpen: boolean;
   panelTab: PanelTab;
+  termLines: TerminalLine[];
+  running: boolean;
   chat: ChatMessage[];
   collaborators: Collaborator[];
   cursor: { line: number; col: number };
@@ -77,6 +82,9 @@ type IdeActions = {
   toggleAi: () => void;
   togglePanel: (tab?: PanelTab) => void;
   setPanelTab: (tab: PanelTab) => void;
+  pushTermLines: (lines: TerminalLine[]) => void;
+  clearTermLines: () => void;
+  runActiveFile: (path?: string) => void;
   setCursor: (line: number, col: number) => void;
   sendPrompt: (text: string) => void;
   resolveProposal: (id: string, accept: boolean) => void;
@@ -118,6 +126,8 @@ export function IdeProvider({ children }: { children: ReactNode }) {
   const [aiOpen, setAiOpen] = useState(true);
   const [panelOpen, setPanelOpen] = useState(true);
   const [panelTab, setPanelTabState] = useState<PanelTab>("terminal");
+  const [termLines, setTermLines] = useState<TerminalLine[]>([]);
+  const [running, setRunning] = useState(false);
   const [chat, setChat] = useState<ChatMessage[]>([]);
   const [cursor, setCursorState] = useState({ line: 1, col: 1 });
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -125,8 +135,12 @@ export function IdeProvider({ children }: { children: ReactNode }) {
   const [shareOpen, setShareOpen] = useState(false);
   const [newFileOpen, setNewFileOpen] = useState(false);
 
-  const pending = useRef(new Map<string, string>());
+  // Edits that wait for the save timer. Each one remembers its workspace,
+  // so a flush can still reach the right one after a move.
+  const pending = useRef(new Map<string, { workspace: string; content: string }>());
   const timers = useRef(new Map<string, number>());
+  // The text of each save that is on its way now, so one edit goes out once.
+  const inFlight = useRef(new Map<string, string>());
   const activity = useRef(0);
   const abort = useRef<AbortController | null>(null);
   const workspaceRef = useRef<string | null>(null);
@@ -134,6 +148,44 @@ export function IdeProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     workspaceRef.current = workspace?.id ?? null;
   }, [workspace]);
+
+  // One save at a time for a file. The same text never goes out twice.
+  const sendSave = useCallback(async (workspace: string, path: string, content: string) => {
+    const key = `${workspace}\u0000${path}`;
+    if (inFlight.current.get(key) === content) return true;
+    inFlight.current.set(key, content);
+    try {
+      const response = await saveFile(workspace, path, content);
+      if (!response.ok) return false;
+      setBaseline((all) => (all[path] === content ? all : { ...all, [path]: content }));
+      return true;
+    } catch {
+      return false;
+    } finally {
+      if (inFlight.current.get(key) === content) inFlight.current.delete(key);
+    }
+  }, []);
+
+  // Send every waiting edit now, and let the timers go. Call this before
+  // the workspace closes, or the last keystrokes are lost.
+  const flushSaves = useCallback(async () => {
+    const entries = [...pending.current.entries()];
+    if (entries.length === 0) return;
+    timers.current.forEach((timer) => window.clearTimeout(timer));
+    timers.current.clear();
+    // Take the entries away first, so a save timer that already started
+    // sees that its work is done.
+    for (const [path, entry] of entries) {
+      if (pending.current.get(path)?.content === entry.content) pending.current.delete(path);
+    }
+    await Promise.all(
+      entries.map(async ([path, entry]) => {
+        const sent = await sendSave(entry.workspace, path, entry.content);
+        // Put the text back when it did not arrive, so a later try keeps it.
+        if (!sent && !pending.current.has(path)) pending.current.set(path, entry);
+      })
+    );
+  }, [sendSave]);
 
   const applyState = useCallback((state: WorkspaceState) => {
     setWorkspace(state.workspace);
@@ -155,6 +207,8 @@ export function IdeProvider({ children }: { children: ReactNode }) {
 
   const openWorkspace = useCallback(
     async (id: string) => {
+      // Finish the edits of the workspace we are on before we swap it out.
+      await flushSaves();
       const state = await loadState(id);
       if (!state) {
         setWorkspace(null);
@@ -172,7 +226,7 @@ export function IdeProvider({ children }: { children: ReactNode }) {
       setPaletteOpen(false);
       setChat([welcomeMessage(state.you.name)]);
     },
-    [applyState, refreshWorkspaces]
+    [applyState, flushSaves, refreshWorkspaces]
   );
 
   // Sign in with Freebuff, then open the route: the list or one workspace.
@@ -221,6 +275,7 @@ export function IdeProvider({ children }: { children: ReactNode }) {
         void openWorkspace(route.id);
         return;
       }
+      void flushSaves();
       setWorkspace(null);
       setMissing(false);
       setFiles({});
@@ -233,7 +288,7 @@ export function IdeProvider({ children }: { children: ReactNode }) {
     };
     window.addEventListener("tachibana:route", onRoute);
     return () => window.removeEventListener("tachibana:route", onRoute);
-  }, [openWorkspace, refreshWorkspaces]);
+  }, [flushSaves, openWorkspace, refreshWorkspaces]);
 
   const enterWorkspace = useCallback(
     (id: string) => {
@@ -242,9 +297,11 @@ export function IdeProvider({ children }: { children: ReactNode }) {
     []
   );
 
-  const leaveWorkspace = useCallback(() => {
+  const leaveWorkspace = useCallback(async () => {
+    // Wait for the last edits, then show the list.
+    await flushSaves();
     navigate("/");
-  }, []);
+  }, [flushSaves]);
 
   const createWorkspace = useCallback(async (raw: string) => {
     const name = raw.trim();
@@ -308,6 +365,22 @@ export function IdeProvider({ children }: { children: ReactNode }) {
     return () => saved.forEach((id) => window.clearTimeout(id));
   }, []);
 
+  // The tab itself is closing: hand the waiting edits to the browser, which
+  // finishes them after the page is gone.
+  useEffect(() => {
+    const flush = () => {
+      if (pending.current.size === 0) return;
+      timers.current.forEach((timer) => window.clearTimeout(timer));
+      timers.current.clear();
+      for (const [path, entry] of pending.current) {
+        void saveFileKeepalive(entry.workspace, path, entry.content).catch(() => {});
+      }
+      pending.current.clear();
+    };
+    window.addEventListener("pagehide", flush);
+    return () => window.removeEventListener("pagehide", flush);
+  }, []);
+
   const openFile = useCallback((path: string) => {
     setOpenTabs((tabs) => (tabs.includes(path) ? tabs : [...tabs, path]));
     setActiveTab(path);
@@ -328,27 +401,25 @@ export function IdeProvider({ children }: { children: ReactNode }) {
 
   const updateFile = useCallback((path: string, content: string) => {
     setFiles((all) => ({ ...all, [path]: content }));
-    pending.current.set(path, content);
     activity.current = Date.now();
+
+    const target = workspaceRef.current;
+    if (!target) return;
+    pending.current.set(path, { workspace: target, content });
 
     const waiting = timers.current.get(path);
     if (waiting) window.clearTimeout(waiting);
 
     const id = window.setTimeout(async () => {
       timers.current.delete(path);
-      const target = workspaceRef.current;
-      if (!target) return;
-      try {
-        const response = await saveFile(target, path, content);
-        if (!response.ok) return;
-        pending.current.delete(path);
-        setBaseline((all) => (all[path] === content ? all : { ...all, [path]: content }));
-      } catch {
-        // The buffer keeps the text. The next edit tries again.
-      }
+      // A flush already sent this text.
+      if (pending.current.get(path)?.content !== content) return;
+      const sent = await sendSave(target, path, content);
+      // Keep the text when the save failed. The next edit tries again.
+      if (sent && pending.current.get(path)?.content === content) pending.current.delete(path);
     }, 180);
     timers.current.set(path, id);
-  }, []);
+  }, [sendSave]);
 
   const createFile = useCallback(
     async (raw: string) => {
@@ -536,6 +607,42 @@ export function IdeProvider({ children }: { children: ReactNode }) {
   const setAbout = useCallback((open: boolean) => setAboutOpen(open), []);
   const setShare = useCallback((open: boolean) => setShareOpen(open), []);
 
+  const pushTermLines = useCallback((lines: TerminalLine[]) => {
+    setTermLines((all) => [...all, ...lines]);
+  }, []);
+
+  const clearTermLines = useCallback(() => setTermLines([]), []);
+
+  // Run the open file in the browser and print what it says in the terminal.
+  const runActiveFile = useCallback(
+    async (target?: string) => {
+      const path = target ?? activeTab;
+      setPanelTabState("terminal");
+      setPanelOpen(true);
+      if (!path) {
+        setTermLines((all) => [...all, { text: "Open a file first, then run it.", tone: "err" }]);
+        return;
+      }
+      if (running) return;
+      setRunning(true);
+      setTermLines((all) => [...all, { text: `▶ ${path}`, tone: "dim" }]);
+      let lines: TerminalLine[] = [];
+      try {
+        lines = await runSource(path, files[path] ?? "");
+      } catch {
+        lines = [{ text: "The run stopped. Try again.", tone: "err" }];
+      }
+      const failed = lines.some((line) => line.tone === "err");
+      setTermLines((all) => [
+        ...all,
+        ...lines,
+        { text: `■ ${path} ${failed ? "ended with an error" : "finished"}`, tone: failed ? "err" : "ok" },
+      ]);
+      setRunning(false);
+    },
+    [activeTab, files, running]
+  );
+
   const collaborators = useMemo<Collaborator[]>(
     () =>
       people
@@ -591,6 +698,11 @@ export function IdeProvider({ children }: { children: ReactNode }) {
       toggleAi,
       togglePanel,
       setPanelTab,
+      termLines,
+      running,
+      pushTermLines,
+      clearTermLines,
+      runActiveFile,
       setCursor,
       sendPrompt,
       resolveProposal,
@@ -644,6 +756,11 @@ export function IdeProvider({ children }: { children: ReactNode }) {
       toggleAi,
       togglePanel,
       setPanelTab,
+      termLines,
+      running,
+      pushTermLines,
+      clearTermLines,
+      runActiveFile,
       setCursor,
       sendPrompt,
       resolveProposal,

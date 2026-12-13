@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { EditorState, StateField, StateEffect, Compartment } from "@codemirror/state";
 import {
   EditorView,
@@ -7,13 +7,11 @@ import {
   type DecorationSet,
 } from "@codemirror/view";
 import { basicSetup } from "codemirror";
-import { javascript } from "@codemirror/lang-javascript";
-import { css } from "@codemirror/lang-css";
-import { json } from "@codemirror/lang-json";
-import { markdown } from "@codemirror/lang-markdown";
 import { oneDark } from "@codemirror/theme-one-dark";
-import type { Extension } from "@codemirror/state";
 import type { Collaborator } from "../lib/ai";
+import { languageExtension } from "../lib/languages";
+import { useIde } from "../lib/store";
+import { ContextMenu, type ContextMenuItem } from "./ContextMenu";
 
 /* ── remote cursors ─────────────────────────────────────────────────── */
 
@@ -78,20 +76,6 @@ const presenceField = StateField.define<DecorationSet>({
   provide: (field) => EditorView.decorations.from(field),
 });
 
-/* ── language ───────────────────────────────────────────────────────── */
-
-function languageFor(path: string): Extension {
-  const ext = path.split(".").pop() ?? "";
-  if (ext === "tsx") return javascript({ jsx: true, typescript: true });
-  if (ext === "ts") return javascript({ typescript: true });
-  if (ext === "jsx") return javascript({ jsx: true });
-  if (ext === "js") return javascript();
-  if (ext === "css") return css();
-  if (ext === "json") return json();
-  if (ext === "md") return markdown();
-  return [];
-}
-
 const theme = EditorView.theme({
   "&": { backgroundColor: "var(--shell)", color: "var(--ink)" },
   ".cm-content": { caretColor: "var(--accent)" },
@@ -116,8 +100,10 @@ type Props = {
 };
 
 export function CodeEditor({ path, value, collaborators, onChange, onCursor }: Props) {
+  const ide = useIde();
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const language = useRef(new Compartment());
   const handlers = useRef({ onChange, onCursor });
   const applying = useRef(false);
@@ -132,7 +118,7 @@ export function CodeEditor({ path, value, collaborators, onChange, onCursor }: P
       doc: value,
       extensions: [
         basicSetup,
-        language.current.of(languageFor(path)),
+        language.current.of(languageExtension(path)),
         oneDark,
         theme,
         highlight,
@@ -162,7 +148,7 @@ export function CodeEditor({ path, value, collaborators, onChange, onCursor }: P
   // Reconfigure the language without rebuilding the editor.
   useEffect(() => {
     view.current?.dispatch({
-      effects: language.current.reconfigure(languageFor(path)),
+      effects: language.current.reconfigure(languageExtension(path)),
     });
   }, [path]);
 
@@ -185,5 +171,91 @@ export function CodeEditor({ path, value, collaborators, onChange, onCursor }: P
     view.current?.dispatch({ effects: setPresence.of(collaborators) });
   }, [collaborators]);
 
-  return <div className="editor-host" ref={host} />;
+  // Right click: the usual clipboard work, then a way out of the file.
+  const selectedText = () => {
+    const instance = view.current;
+    if (!instance) return "";
+    const range = instance.state.selection.main;
+    return instance.state.sliceDoc(range.from, range.to);
+  };
+
+  const copySelection = async () => {
+    const text = selectedText();
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      // The browser said no. The buffer keeps the text.
+    }
+  };
+
+  const cutSelection = async () => {
+    const instance = view.current;
+    const text = selectedText();
+    if (!instance || !text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      // Cut still removes the text, even when the clipboard is closed.
+    }
+    instance.dispatch({ changes: { from: instance.state.selection.main.from, to: instance.state.selection.main.to, insert: "" } });
+    instance.focus();
+  };
+
+  const pasteText = async () => {
+    const instance = view.current;
+    if (!instance) return;
+    let text = "";
+    try {
+      text = await navigator.clipboard.readText();
+    } catch {
+      return;
+    }
+    if (!text) return;
+    const range = instance.state.selection.main;
+    instance.dispatch({
+      changes: { from: range.from, to: range.to, insert: text },
+      selection: { anchor: range.from + text.length },
+    });
+    instance.focus();
+  };
+
+  const selectAll = () => {
+    const instance = view.current;
+    if (!instance) return;
+    instance.dispatch({ selection: { anchor: 0, head: instance.state.doc.length } });
+    instance.focus();
+  };
+
+  const items: ContextMenuItem[] = [
+    { label: "Cut", shortcut: "Ctrl+X", run: () => void cutSelection(), disabled: !selectedText() },
+    { label: "Copy", shortcut: "Ctrl+C", run: () => void copySelection(), disabled: !selectedText() },
+    { label: "Paste", shortcut: "Ctrl+V", run: () => void pasteText() },
+    { label: "Select all", shortcut: "Ctrl+A", run: selectAll },
+    { label: "Run file", shortcut: "Ctrl+Enter", run: () => ide.runActiveFile(path), divider: true },
+    { label: "Close file", shortcut: "Ctrl+W", run: () => ide.closeTab(path) },
+    { label: "Command palette", shortcut: "Ctrl+K", run: () => ide.setPalette(true) },
+  ];
+
+  return (
+    <>
+      <div
+        className="editor-host"
+        ref={host}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          view.current?.focus();
+          setMenu({ x: event.clientX, y: event.clientY });
+        }}
+      />
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          items={items}
+          onClose={() => setMenu(null)}
+        />
+      )}
+    </>
+  );
 }

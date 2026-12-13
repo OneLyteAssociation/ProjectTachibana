@@ -8,7 +8,7 @@ import { AIPanel } from "./components/AIPanel";
 import { StatusBar } from "./components/StatusBar";
 import { CommandPalette } from "./components/CommandPalette";
 import { AboutModal } from "./components/AboutModal";
-import { SignIn } from "./components/SignIn";
+import { Landing } from "./components/Landing";
 import { WorkspaceGrid } from "./components/WorkspaceGrid";
 
 export function App() {
@@ -27,6 +27,11 @@ export function App() {
       if (mod && key === "k") {
         event.preventDefault();
         ide.setPalette(true);
+        return;
+      }
+      if (mod && event.key === "Enter") {
+        event.preventDefault();
+        ide.runActiveFile();
         return;
       }
       if (mod && key === "b") {
@@ -95,7 +100,7 @@ export function App() {
   }
 
   if (!ide.me) {
-    return <SignIn configured={ide.configured} />;
+    return <Landing configured={ide.configured} />;
   }
 
   if (!ide.workspace) {
