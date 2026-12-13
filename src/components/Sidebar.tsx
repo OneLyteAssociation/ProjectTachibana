@@ -12,6 +12,7 @@ import {
 import { buildTree, type TreeNode } from "../lib/files";
 import { dirtyFiles, useIde } from "../lib/store";
 import { FileIcon } from "./FileIcon";
+import { ContextMenu, type ContextMenuItem } from "./ContextMenu";
 
 export function Sidebar() {
   const ide = useIde();
@@ -75,6 +76,7 @@ function Explorer() {
 
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; node: TreeNode } | null>(null);
 
   useEffect(() => {
     if (ide.newFileOpen) {
@@ -96,6 +98,29 @@ function Explorer() {
       else next.add(path);
       return next;
     });
+
+  const menuItems = (node: TreeNode): ContextMenuItem[] => {
+    if (node.kind === "folder") {
+      return [
+        {
+          label: collapsed.has(node.path) ? "Expand folder" : "Collapse folder",
+          run: () => toggle(node.path),
+        },
+      ];
+    }
+    return [
+      { label: "Open", run: () => ide.openFile(node.path) },
+      {
+        label: "Copy path",
+        run: () => {
+          void navigator.clipboard.writeText(node.path).catch(() => {});
+        },
+      },
+      ...(ide.openTabs.includes(node.path)
+        ? [{ label: "Close tab", run: () => ide.closeTab(node.path), divider: true }]
+        : []),
+    ];
+  };
 
   const rows: { node: TreeNode; depth: number }[] = [];
   const walk = (nodes: TreeNode[], depth: number) => {
@@ -140,6 +165,10 @@ function Explorer() {
             className="tree-row"
             data-active={!isFolder && ide.activeTab === node.path}
             onClick={() => (isFolder ? toggle(node.path) : ide.openFile(node.path))}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              setMenu({ x: event.clientX, y: event.clientY, node });
+            }}
             style={{ paddingLeft: 8 + depth * 12 }}
           >
             <span className="twist">
@@ -168,6 +197,15 @@ function Explorer() {
           </button>
         );
       })}
+
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          items={menuItems(menu.node)}
+          onClose={() => setMenu(null)}
+        />
+      )}
 
       <div className="sidebar-note">
         {Object.keys(ide.files).length} files ·{" "}

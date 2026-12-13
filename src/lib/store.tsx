@@ -16,6 +16,7 @@ import {
   type Proposal,
 } from "./ai";
 import { languageOf } from "./files";
+import { runSource } from "./run";
 import { DEFAULT_MODEL, readKey, readModel, writeKey, writeModel } from "./settings";
 import {
   createFile as createFileRequest,
@@ -36,6 +37,7 @@ import { navigate, readRoute, workspacePath } from "./route";
 
 export type ViewId = "explorer" | "search" | "git" | "extensions";
 export type PanelTab = "terminal" | "problems" | "output";
+export type TerminalLine = { text: string; tone?: "dim" | "ok" | "err" | "ai" };
 
 type IdeState = {
   files: Record<string, string>;
@@ -47,6 +49,8 @@ type IdeState = {
   aiOpen: boolean;
   panelOpen: boolean;
   panelTab: PanelTab;
+  termLines: TerminalLine[];
+  running: boolean;
   chat: ChatMessage[];
   collaborators: Collaborator[];
   cursor: { line: number; col: number };
@@ -78,6 +82,9 @@ type IdeActions = {
   toggleAi: () => void;
   togglePanel: (tab?: PanelTab) => void;
   setPanelTab: (tab: PanelTab) => void;
+  pushTermLines: (lines: TerminalLine[]) => void;
+  clearTermLines: () => void;
+  runActiveFile: (path?: string) => void;
   setCursor: (line: number, col: number) => void;
   sendPrompt: (text: string) => void;
   resolveProposal: (id: string, accept: boolean) => void;
@@ -119,6 +126,8 @@ export function IdeProvider({ children }: { children: ReactNode }) {
   const [aiOpen, setAiOpen] = useState(true);
   const [panelOpen, setPanelOpen] = useState(true);
   const [panelTab, setPanelTabState] = useState<PanelTab>("terminal");
+  const [termLines, setTermLines] = useState<TerminalLine[]>([]);
+  const [running, setRunning] = useState(false);
   const [chat, setChat] = useState<ChatMessage[]>([]);
   const [cursor, setCursorState] = useState({ line: 1, col: 1 });
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -598,6 +607,42 @@ export function IdeProvider({ children }: { children: ReactNode }) {
   const setAbout = useCallback((open: boolean) => setAboutOpen(open), []);
   const setShare = useCallback((open: boolean) => setShareOpen(open), []);
 
+  const pushTermLines = useCallback((lines: TerminalLine[]) => {
+    setTermLines((all) => [...all, ...lines]);
+  }, []);
+
+  const clearTermLines = useCallback(() => setTermLines([]), []);
+
+  // Run the open file in the browser and print what it says in the terminal.
+  const runActiveFile = useCallback(
+    async (target?: string) => {
+      const path = target ?? activeTab;
+      setPanelTabState("terminal");
+      setPanelOpen(true);
+      if (!path) {
+        setTermLines((all) => [...all, { text: "Open a file first, then run it.", tone: "err" }]);
+        return;
+      }
+      if (running) return;
+      setRunning(true);
+      setTermLines((all) => [...all, { text: `▶ ${path}`, tone: "dim" }]);
+      let lines: TerminalLine[] = [];
+      try {
+        lines = await runSource(path, files[path] ?? "");
+      } catch {
+        lines = [{ text: "The run stopped. Try again.", tone: "err" }];
+      }
+      const failed = lines.some((line) => line.tone === "err");
+      setTermLines((all) => [
+        ...all,
+        ...lines,
+        { text: `■ ${path} ${failed ? "ended with an error" : "finished"}`, tone: failed ? "err" : "ok" },
+      ]);
+      setRunning(false);
+    },
+    [activeTab, files, running]
+  );
+
   const collaborators = useMemo<Collaborator[]>(
     () =>
       people
@@ -653,6 +698,11 @@ export function IdeProvider({ children }: { children: ReactNode }) {
       toggleAi,
       togglePanel,
       setPanelTab,
+      termLines,
+      running,
+      pushTermLines,
+      clearTermLines,
+      runActiveFile,
       setCursor,
       sendPrompt,
       resolveProposal,
@@ -706,6 +756,11 @@ export function IdeProvider({ children }: { children: ReactNode }) {
       toggleAi,
       togglePanel,
       setPanelTab,
+      termLines,
+      running,
+      pushTermLines,
+      clearTermLines,
+      runActiveFile,
       setCursor,
       sendPrompt,
       resolveProposal,

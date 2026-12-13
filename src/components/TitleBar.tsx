@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  ArrowLeft,
   Bell,
   Check,
   Copy,
@@ -7,6 +8,7 @@ import {
   LayoutPanelLeft,
   MessageSquarePlus,
   PanelBottom,
+  Play,
   Share2,
   Sparkles,
 } from "lucide-react";
@@ -57,6 +59,7 @@ export function TitleBar() {
     File: [
       { label: "Open File…", shortcut: "Ctrl+P", run: () => ide.setPalette(true) },
       { label: "Save All", shortcut: "Ctrl+K S", run: () => ide.commit() },
+      { label: "Run Active File", shortcut: "Ctrl+Enter", run: () => ide.runActiveFile() },
       { label: "Close Editor", shortcut: "Ctrl+W", run: () => ide.activeTab && ide.closeTab(ide.activeTab) },
       { label: "Commit Changes…", run: () => { ide.setView("git"); }, divider: true },
     ],
@@ -104,6 +107,15 @@ export function TitleBar() {
 
   return (
     <div className="titlebar" ref={root}>
+      <button
+        className="icon-btn ws-back"
+        onClick={ide.leaveWorkspace}
+        title="All workspaces"
+        aria-label="All workspaces"
+      >
+        <ArrowLeft size={15} />
+      </button>
+
       <div className="brand">
         <img className="brand-logo" src="/wordmark.svg" alt="project tachibana" />
       </div>
@@ -182,6 +194,15 @@ export function TitleBar() {
             </span>
           )}
         </div>
+
+        <button
+          className="btn"
+          onClick={() => ide.runActiveFile()}
+          disabled={!ide.activeTab || ide.running}
+          title="Run the open file in your browser (Ctrl+Enter)"
+        >
+          <Play size={11} /> {ide.running ? "Running" : "Run"}
+        </button>
 
         <button className="btn" onClick={() => ide.setShare(!ide.shareOpen)}>
           <Share2 size={11} /> Share

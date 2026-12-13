@@ -1,6 +1,8 @@
 // These helpers only read what the server sends, or turn a path into a
 // label and a tree.
 
+import { languageLabel } from "./languages";
+
 export type TreeNode = {
   name: string;
   path: string;
@@ -9,13 +11,7 @@ export type TreeNode = {
 };
 
 export function languageOf(path: string): string {
-  const ext = path.split(".").pop() ?? "";
-  if (ext === "tsx" || ext === "ts") return "TypeScript React";
-  if (ext === "css") return "CSS";
-  if (ext === "json") return "JSON";
-  if (ext === "md") return "Markdown";
-  if (ext === "html") return "HTML";
-  return "Plain Text";
+  return languageLabel(path);
 }
 
 export function buildTree(paths: string[]): TreeNode[] {
