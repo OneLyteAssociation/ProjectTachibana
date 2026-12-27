@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Plus, X } from "lucide-react";
+import { GitBranch, Link2, Plus, X } from "lucide-react";
 import { useIde } from "../lib/store";
+import { AccountsDialog } from "./AccountsDialog";
 
 function relative(ts: number) {
   if (!ts) return "just now";
@@ -21,16 +22,45 @@ export function WorkspaceGrid() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const field = useRef<HTMLInputElement>(null);
+  const [cloneOpen, setCloneOpen] = useState(false);
+  const [repoUrl, setRepoUrl] = useState("");
+  const [cloneBusy, setCloneBusy] = useState(false);
+  const [cloneError, setCloneError] = useState<string | null>(null);
+  const cloneField = useRef<HTMLInputElement>(null);
+  const [accountsOpen, setAccountsOpen] = useState(false);
 
   useEffect(() => {
     if (open) field.current?.focus();
-  }, [open]);
+    if (cloneOpen) cloneField.current?.focus();
+  }, [open, cloneOpen]);
 
   const close = () => {
     if (busy) return;
     setOpen(false);
     setError(null);
     setName("");
+  };
+
+  const closeClone = () => {
+    if (cloneBusy) return;
+    setCloneOpen(false);
+    setCloneError(null);
+    setRepoUrl("");
+  };
+
+  const submitClone = async (event?: FormEvent) => {
+    event?.preventDefault();
+    if (cloneBusy) return;
+    setCloneBusy(true);
+    setCloneError(null);
+    const problem = await ide.cloneWorkspace(repoUrl);
+    setCloneBusy(false);
+    if (problem) {
+      setCloneError(problem);
+      return;
+    }
+    setRepoUrl("");
+    setCloneOpen(false);
   };
 
   const submit = async (event?: FormEvent) => {
@@ -64,7 +94,10 @@ export function WorkspaceGrid() {
               {ide.me.name}
             </span>
           )}
-          <form method="post" action="/auth/freebuff/signout">
+          <button className="ws-signout ws-accounts-btn" onClick={() => setAccountsOpen(true)}>
+            <Link2 size={11} /> Accounts
+          </button>
+          <form method="post" action="/auth/signout">
             <input type="hidden" name="returnTo" value="/" />
             <button className="ws-signout" type="submit">
               Sign out
@@ -85,15 +118,25 @@ export function WorkspaceGrid() {
                   } you own or joined.`}
             </p>
           </div>
-          <button className="btn btn-primary" onClick={() => setOpen(true)}>
-            <Plus size={12} /> New workspace
-          </button>
+          <div className="ws-head-actions">
+            <button className="btn" onClick={() => setCloneOpen(true)}>
+              <GitBranch size={12} /> Clone repository
+            </button>
+            <button className="btn btn-primary" onClick={() => setOpen(true)}>
+              <Plus size={12} /> New workspace
+            </button>
+          </div>
         </div>
 
         {ide.missing && (
           <div className="ws-banner">
             That workspace does not exist. The link may be wrong, or the
             workspace is gone.
+          </div>
+        )}
+        {ide.linkNotice && (
+          <div className="ws-banner" data-ok={ide.linkNotice.ok || undefined}>
+            {ide.linkNotice.text}
           </div>
         )}
 
@@ -180,6 +223,54 @@ export function WorkspaceGrid() {
               </button>
               <button className="btn btn-primary" type="submit" disabled={busy || !name.trim()}>
                 {busy ? "Creating…" : "Create workspace"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {accountsOpen && <AccountsDialog onClose={() => setAccountsOpen(false)} />}
+
+      {cloneOpen && (
+        <div className="ws-overlay" role="presentation" onClick={closeClone}>
+          <form
+            className="ws-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="ws-clone-title"
+            onClick={(event) => event.stopPropagation()}
+            onSubmit={submitClone}
+          >
+            <div className="ws-dialog-head">
+              <h2 id="ws-clone-title">Clone repository</h2>
+              <button className="icon-btn" type="button" onClick={closeClone} title="Close">
+                <X size={14} />
+              </button>
+            </div>
+            <p>
+              Paste a public GitHub repository link. The app copies its files into a new
+              workspace.
+            </p>
+            <label className="ws-label" htmlFor="ws-repo">
+              Repository link
+            </label>
+            <input
+              id="ws-repo"
+              ref={cloneField}
+              value={repoUrl}
+              placeholder="https://github.com/owner/repo"
+              onChange={(event) => setRepoUrl(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") closeClone();
+              }}
+            />
+            {cloneError && <p className="ws-error">{cloneError}</p>}
+            <div className="ws-dialog-actions">
+              <button className="btn" type="button" onClick={closeClone}>
+                Cancel
+              </button>
+              <button className="btn btn-primary" type="submit" disabled={cloneBusy || !repoUrl.trim()}>
+                {cloneBusy ? "Cloning…" : "Clone"}
               </button>
             </div>
           </form>

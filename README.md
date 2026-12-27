@@ -11,6 +11,9 @@ Live: https://tachibana.freebuff.site
 
 - **Workspaces for each project.** The site opens on a grid of the workspaces
   you own or joined. Make a new one in the grid and start with no files.
+- **Linked accounts.** Sign in with GitHub, then link Freebuff (or the other way
+  round). After that, either account opens the same workspaces and files. You
+  can unlink one account later; the other account keeps the workspaces.
 - **Files live on the server.** Everyone in a workspace sees the same tree and
   the same buffers.
 - **Real presence.** The app shows who is signed in, which file they have open,
@@ -20,8 +23,9 @@ Live: https://tachibana.freebuff.site
 - **Your own AI key.** Each person brings an OpenRouter key. The key stays in
   the browser, in `localStorage`, and goes only to `openrouter.ai`. The server
   never sees it.
-- **Freebuff accounts.** Sign-in uses Freebuff (OpenID Connect with PKCE). The
-  app receives a name, an email and a subject id. It never sees a password.
+- **GitHub or Freebuff accounts.** Sign-in uses a GitHub OAuth App or Freebuff
+  (OpenID Connect with PKCE). The app receives a name, an email and a subject
+  id. It never sees a password.
 - **VS Code habits.** Command palette (`Ctrl+P` / `Ctrl+Shift+P`), menus,
   keyboard shortcuts, problems, terminal and output views.
 
@@ -32,7 +36,7 @@ Live: https://tachibana.freebuff.site
 | UI | React 18, TypeScript, Vite |
 | Editor | CodeMirror 6 with the One Dark theme |
 | Icons | lucide-react |
-| Sign-in | `@freebuff/auth` |
+| Sign-in | `@freebuff/auth` and GitHub OAuth 2.0 |
 | Server | One shared API module in `server/app.js` |
 | Deployed server | Cloudflare Worker (`worker/index.js`) on Freebuff Sites |
 | Database (deployed) | D1, binding `DB` |
@@ -62,6 +66,26 @@ Then start the server with the id it prints:
 ```bash
 FREEBUFF_CLIENT_ID=<id> npm run dev
 ```
+
+### Sign in with GitHub
+
+GitHub sign-in uses an OAuth App. Create one in GitHub under Settings →
+Developer settings → OAuth Apps → New OAuth App. Use the site origin as the
+Homepage URL and this callback URL:
+
+- Production: `https://tachibana.freebuff.site/auth/github/callback`
+- Local: `http://localhost:3000/auth/github/callback`
+
+Then start the server with the app's client ID and secret:
+
+```bash
+GITHUB_CLIENT_ID=<id> GITHUB_CLIENT_SECRET=<secret> npm run dev
+```
+
+| Variable | Effect |
+| --- | --- |
+| `GITHUB_REDIRECT_URI` | Override the callback URL. Default: `<origin>/auth/github/callback`. |
+| `SESSION_SECRET` | Key for the signed GitHub session cookie. Default: a key derived from `GITHUB_CLIENT_SECRET`. |
 
 Local files are stored in `data/workspace.json`. The folder is ignored by Git.
 
@@ -106,11 +130,16 @@ The page routes are `/` for the grid and `/w/<id>` for one workspace. A
 signed-in person who opens a workspace link joins it, and then sees it in the
 grid.
 
-`/auth/freebuff/*` is served by `@freebuff/auth`:
+`/auth/*` handles sign-in for both providers:
 
-- `GET /auth/freebuff/session` gives the user, or `null`.
-- `GET /auth/freebuff/signin` starts the redirect to Freebuff.
-- `POST /auth/freebuff/signout` ends the session.
+- `GET /auth/session` gives the user (or `null`), which providers are set up, the provider used for this sign-in, the linked providers, and the GitHub callback URL.
+- `GET /auth/github/signin?returnTo=/somewhere` starts the redirect to GitHub.
+- `GET /auth/github/callback` completes GitHub sign-in and sets the signed `tachibana_session` cookie.
+- `GET /auth/github/session` gives the GitHub user, or `null`.
+- `POST /auth/link` joins the GitHub sign-in and the Freebuff sign-in in this browser into one account. Both cookies must be present and the request must come from the same origin.
+- `POST /auth/unlink` removes one provider from a linked account: `{ provider }`. The other provider keeps all the workspaces, and the browser signs out of the provider that was unlinked. The request must come from the same origin.
+- `POST /auth/signout` ends the session for either provider.
+- `/auth/freebuff/*` is served by `@freebuff/auth`: `GET /session`, `GET /signin`, `GET /callback`, `POST /signout`.
 
 Limits: a workspace name is 1 to 60 characters. A path is at most 200
 characters and uses letters, digits, `_@.-/ `. A file is at most 500 KB. A body
@@ -144,6 +173,9 @@ src/
   styles/globals.css  design tokens and all styles
 server/
   app.js              shared API, used by the Worker and the Node server
+  accounts.js         linked accounts and account id resolution
+  auth.js             sign-in router for GitHub and Freebuff
+  github-auth.js      GitHub OAuth flow and signed session cookie
   index.mjs           local dev server (Vite plus the API)
   store-node.js       JSON file store for local dev
 worker/
@@ -171,12 +203,29 @@ The platform supplies three variables on deploy:
 - `FREEBUFF_ISSUER`
 - `APP_ORIGIN`
 
+GitHub sign-in needs two secrets in the site environment (Sites → Secrets):
+
+- `GITHUB_CLIENT_ID`
+- `GITHUB_CLIENT_SECRET`
+
+The GitHub OAuth App must have `https://tachibana.freebuff.site/auth/github/callback`
+as its Authorization callback URL. The app also reads optional
+`GITHUB_REDIRECT_URI` and `SESSION_SECRET` variables. Without the GitHub
+secrets, the landing page still offers Freebuff sign-in and the GitHub routes
+answer 503.
+
 The D1 database is bound as `DB`. Tables are created on the first request. A
 database from the first release, with one flat `files` table, is moved into a
 shared workspace called `tachibana-web` the first time the new code runs. That
 workspace stays open to everyone, so old files stay reachable.
 
-`worker/index.js` sends `/api/*` and `/auth/freebuff/*` to the API and every
+Linked sign-ins live in the `account_links` table. Linking keeps the GitHub
+account id as the shared id and moves the workspaces, ownership and member rows
+of the Freebuff account to it. Unlinking removes both link rows; the remaining
+provider keeps the workspaces under its own account id. Local dev keeps the
+same links in `data/workspaces.json`.
+
+`worker/index.js` sends `/api/*` and `/auth/*` to the API and every
 other request to the static files.
 
 ## Security notes
@@ -184,6 +233,8 @@ other request to the static files.
 - Writes must come from the same origin. A cross-origin POST gets 403.
 - `/api/state` answers `private, no-store`.
 - Every request is checked for a signed-in user. A missing session gets 401.
+- Linking requires both signed-in cookies in the same browser and a same-origin POST.
+- Unlinking requires a signed-in linked account and a same-origin POST. It signs out the provider that was removed.
 - File paths are cleaned and checked before they reach the store.
 - The OpenRouter key is never sent to this server, logged, or stored in the
   database. It lives in the browser only. Use a key with a low spending limit.

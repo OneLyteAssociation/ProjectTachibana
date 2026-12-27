@@ -2,13 +2,19 @@ import {
   ArrowRight,
   Command,
   FolderTree,
+  Github,
   KeyRound,
   Share2,
   Sparkles,
   Users,
 } from "lucide-react";
+import type { SignInProviders } from "../lib/collab";
 
-type LandingProps = { configured: boolean };
+type LandingProps = {
+  configured: boolean;
+  providers: SignInProviders;
+  githubRedirectUri: string;
+};
 
 const features = [
   {
@@ -44,14 +50,17 @@ const features = [
 ];
 
 const steps = [
-  { n: "1", title: "Sign in", text: "Your Freebuff account opens the door. We see your name and email, never your password." },
+  { n: "1", title: "Sign in", text: "Your GitHub or Freebuff account opens the door. We see your name, email and picture, never your password." },
   { n: "2", title: "Pick a workspace", text: "Join one from the grid, or make a new one. It starts with no files." },
   { n: "3", title: "Share and type", text: "Send the link. Your team sees each keystroke land, and the assistant waits in the side panel." },
 ];
 
-export function Landing({ configured }: LandingProps) {
+export function Landing({ configured, providers, githubRedirectUri }: LandingProps) {
   const back = typeof window === "undefined" ? "/" : window.location.pathname;
-  const signInHref = `/auth/freebuff/signin?returnTo=${encodeURIComponent(back)}`;
+  const returnTo = encodeURIComponent(back);
+  const freebuffHref = `/auth/freebuff/signin?returnTo=${returnTo}`;
+  const githubHref = `/auth/github/signin?returnTo=${returnTo}`;
+  const navHref = providers.github ? githubHref : freebuffHref;
 
   return (
     <main className="landing">
@@ -60,7 +69,7 @@ export function Landing({ configured }: LandingProps) {
           <img className="brand-icon" src="/favicon.svg" alt="" width={20} height={20} />
           <img className="brand-logo" src="/wordmark.svg" alt="project tachibana" />
         </div>
-        <a className="btn btn-primary landing-nav-cta" href={signInHref}>
+        <a className="btn btn-primary landing-nav-cta" href={navHref}>
           Sign in
         </a>
       </nav>
@@ -82,19 +91,35 @@ export function Landing({ configured }: LandingProps) {
             for review.
           </p>
           <div className="landing-actions">
-            <a className="btn btn-primary landing-cta" href={signInHref}>
-              Sign in with Freebuff <ArrowRight size={13} />
-            </a>
+            {providers.github && (
+              <a className="btn btn-primary landing-cta" href={githubHref}>
+                <Github size={13} /> Sign in with GitHub
+              </a>
+            )}
+            {providers.freebuff && (
+              <a
+                className={`btn landing-cta${providers.github ? "" : " btn-primary"}`}
+                href={freebuffHref}
+              >
+                Sign in with Freebuff <ArrowRight size={13} />
+              </a>
+            )}
             <span className="landing-note">No key needed to look around.</span>
           </div>
           {!configured && (
             <div className="signin-warn landing-warn">
               <strong>Sign-in is not set up on this server.</strong>
               <p>
-                The server needs a Freebuff client ID. Run the register
-                command, then restart the server:
+                Set up Freebuff sign-in with the register command, or set up a
+                GitHub OAuth App with GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET.
               </p>
               <code>npx @freebuff/auth register --project project-tachibana</code>
+              {githubRedirectUri && (
+                <>
+                  <p>Use this callback URL in the GitHub OAuth App:</p>
+                  <code>{githubRedirectUri}</code>
+                </>
+              )}
             </div>
           )}
         </div>
@@ -196,10 +221,20 @@ export function Landing({ configured }: LandingProps) {
 
       <section className="landing-end">
         <h2>Your next project starts in the same window.</h2>
-        <p>Sign in with Freebuff and the workspace grid is one click away.</p>
-        <a className="btn btn-primary landing-cta" href={signInHref}>
-          Sign in with Freebuff <ArrowRight size={13} />
-        </a>
+        <p>Sign in with GitHub or Freebuff and the workspace grid is one click away.</p>
+        {providers.github && (
+          <a className="btn btn-primary landing-cta" href={githubHref}>
+            <Github size={13} /> Sign in with GitHub
+          </a>
+        )}
+        {providers.freebuff && (
+          <a
+            className={`btn landing-cta${providers.github ? "" : " btn-primary"}`}
+            href={freebuffHref}
+          >
+            Sign in with Freebuff <ArrowRight size={13} />
+          </a>
+        )}
       </section>
 
       <footer className="landing-foot">
@@ -208,8 +243,8 @@ export function Landing({ configured }: LandingProps) {
           <span>project tachibana</span>
         </div>
         <p>
-          Your Freebuff account signs you in. This app receives your name and
-          email only. It never sees your password.
+          Your GitHub or Freebuff account signs you in. This app receives your
+          name, email and picture only. It never sees your password.
         </p>
       </footer>
     </main>

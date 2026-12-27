@@ -1,6 +1,7 @@
 // The workspace API. Both the local Node server and the deployed Worker
 // use this module; only the store behind it differs.
 import { isSameOriginRequest } from "@freebuff/auth";
+import { fetchRepoFiles, parseRepo } from "./clone.js";
 
 const COLORS = [
   "#4ec9b0",
@@ -118,9 +119,16 @@ async function readBody(request) {
  *   members(id): Promise<Array<{ sub, name, role }>>,
  *   files(id): Promise<Record<string, string>>,
  *   putFile(id, path, content): Promise<void>,
+ *   putFiles(id, entries): Promise<void>,
  *   createFile(id, path): Promise<boolean>,
  *   presence(id): Promise<Array<{sub, name, file, line, status}>>,
- *   touch(id, user, patch): Promise<void>
+ *   touch(id, user, patch): Promise<void>,
+ *   accountOf(provider, providerSub): Promise<string>,
+ *   linkedProviders(account): Promise<Array<"github" | "freebuff">>,
+ *   accountIdentities(account): Promise<Array<{provider, providerSub}>>,
+ *   linkIdentity(provider, providerSub, account): Promise<boolean>,
+ *   unlinkAccount(account): Promise<void>,
+ *   mergeAccounts(from, to): Promise<void>
  * }
  */
 export function createApi({ store, origin }) {
@@ -199,6 +207,51 @@ export function createApi({ store, origin }) {
             createdAt: now,
             updatedAt: now,
           },
+        },
+        201
+      );
+    }
+
+    if (route === "/api/clone") {
+      const repo = parseRepo(body.url);
+      if (!repo) {
+        return json(
+          { error: "Use a GitHub link like https://github.com/owner/repo." },
+          400
+        );
+      }
+      const name =
+        body.name === undefined || body.name === null || body.name === ""
+          ? repo.repo.slice(0, MAX_NAME)
+          : cleanName(body.name);
+      if (!name) {
+        return json({ error: "Use a name of 1 to 60 characters." }, 400);
+      }
+      const result = await fetchRepoFiles(repo);
+      if (!result.ok) return json({ error: result.error }, result.status);
+      const id = newWorkspaceId(name);
+      const now = Date.now();
+      await store.createWorkspace({
+        id,
+        name,
+        owner: user.sub,
+        ownerName: displayName(user),
+      });
+      await store.putFiles(id, result.files);
+      return json(
+        {
+          workspace: {
+            id,
+            name,
+            owner: user.sub,
+            role: "owner",
+            files: result.files.length,
+            members: 1,
+            createdAt: now,
+            updatedAt: now,
+          },
+          repo: repo.slug,
+          skipped: result.skipped,
         },
         201
       );

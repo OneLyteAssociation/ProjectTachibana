@@ -6,6 +6,7 @@ import {
   Copy,
   LayoutGrid,
   LayoutPanelLeft,
+  Link2,
   MessageSquarePlus,
   PanelBottom,
   Play,
@@ -14,6 +15,7 @@ import {
 } from "lucide-react";
 import { useIde } from "../lib/store";
 import { workspacePath } from "../lib/route";
+import { AccountsDialog } from "./AccountsDialog";
 
 type MenuItem = {
   label: string;
@@ -26,6 +28,7 @@ export function TitleBar() {
   const ide = useIde();
   const [menu, setMenu] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [accountsOpen, setAccountsOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -283,7 +286,17 @@ export function TitleBar() {
                 </span>
               ))}
             </div>
-            <form method="post" action="/auth/freebuff/signout" className="share-signout">
+            <button
+              className="btn share-accounts"
+              type="button"
+              onClick={() => {
+                ide.setShare(false);
+                setAccountsOpen(true);
+              }}
+            >
+              <Link2 size={11} /> Linked accounts
+            </button>
+            <form method="post" action="/auth/signout" className="share-signout">
               <input type="hidden" name="returnTo" value="/" />
               <span>{ide.me?.email || ide.me?.name}</span>
               <button className="btn" type="submit">
@@ -293,6 +306,7 @@ export function TitleBar() {
           </div>
         )}
       </div>
+      {accountsOpen && <AccountsDialog onClose={() => setAccountsOpen(false)} />}
     </div>
   );
 }

@@ -1,48 +1,44 @@
 // Deployed entry point for Freebuff Sites.
-// Sign-in runs on /auth/freebuff/*, the workspace API on /api/*,
-// and every other request goes to the built static files.
-import { createFreebuffAuth } from "@freebuff/auth";
-import { createApi, json } from "../server/app.js";
+// Sign-in runs on /auth/* (GitHub OAuth and Freebuff), the workspace API on
+// /api/*, and every other request goes to the built static files.
+import { createSiteAuth } from "../server/auth.js";
+import { createApi } from "../server/app.js";
 import { d1Store } from "./store.js";
 
-const auths = new Map();
+const sites = new Map();
 
-function authFor(env, origin) {
-  const key = `${env.FREEBUFF_CLIENT_ID}|${origin}`;
-  let auth = auths.get(key);
-  if (!auth) {
-    auth = createFreebuffAuth({
-      clientId: env.FREEBUFF_CLIENT_ID,
-      baseUrl: origin,
-      ...(env.FREEBUFF_ISSUER ? { issuer: env.FREEBUFF_ISSUER } : {}),
-    });
-    auths.set(key, auth);
+function siteFor(env, origin) {
+  const key = [
+    env.FREEBUFF_CLIENT_ID || "",
+    env.FREEBUFF_ISSUER || "",
+    env.GITHUB_CLIENT_ID || "",
+    env.GITHUB_CLIENT_SECRET || "",
+    env.GITHUB_REDIRECT_URI || "",
+    env.SESSION_SECRET || "",
+    origin,
+  ].join("|");
+  let site = sites.get(key);
+  if (!site) {
+    site = createSiteAuth({ env, origin });
+    sites.set(key, site);
   }
-  return auth;
+  return site;
 }
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const isApi =
-      url.pathname.startsWith("/api/") || url.pathname.startsWith("/auth/freebuff");
+      url.pathname.startsWith("/api/") || url.pathname.startsWith("/auth/");
 
     if (!isApi) return env.ASSETS.fetch(request);
 
-    if (!env.FREEBUFF_CLIENT_ID) {
-      return json({ error: "Sign-in is not configured on this site." }, 503);
-    }
-
     const origin = env.APP_ORIGIN || url.origin;
-    const auth = authFor(env, origin);
-    const api = createApi({ store: d1Store(env.DB), origin });
+    const site = siteFor(env, origin);
+    const store = d1Store(env.DB);
+    const api = createApi({ store, origin });
 
-    const handle = auth.wrap(async (inner) => {
-      const user = await auth.getUser(inner);
-      if (!user) return json({ error: "Sign in required" }, 401);
-      return api(inner, user);
-    });
-
-    return handle(request);
+    if (url.pathname.startsWith("/api/")) return site.api(request, api, store);
+    return site.auth(request, store);
   },
 };

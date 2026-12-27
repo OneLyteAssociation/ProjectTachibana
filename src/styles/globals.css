@@ -1735,6 +1735,11 @@ kbd.k {
   font-size: 10.5px;
   color: var(--ink-faint);
 }
+.share-accounts {
+  width: 100%;
+  justify-content: center;
+  margin-top: 10px;
+}
 
 .newfile {
   display: flex;
@@ -1875,6 +1880,11 @@ kbd.k {
   color: var(--ink-strong);
   border-color: #3b3752;
 }
+.ws-accounts-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
 
 .ws-main {
   max-width: 1120px;
@@ -1900,6 +1910,12 @@ kbd.k {
   font-size: 12px;
   color: var(--ink-dim);
 }
+.ws-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
 
 .ws-banner {
   margin-bottom: 16px;
@@ -1909,6 +1925,87 @@ kbd.k {
   background: rgba(255, 107, 107, 0.09);
   border: 1px solid rgba(255, 107, 107, 0.34);
   border-radius: 8px;
+}
+.ws-banner[data-ok="true"] {
+  background: rgba(18, 238, 180, 0.08);
+  border-color: rgba(18, 238, 180, 0.34);
+}
+
+/* Linked accounts dialog */
+.accounts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+.accounts-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--shell-sunken);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.accounts-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  color: var(--ink);
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+.accounts-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.accounts-text strong {
+  font-size: 12px;
+  color: var(--ink-strong);
+}
+.accounts-text span {
+  font-size: 10.5px;
+  color: var(--ink-faint);
+}
+.accounts-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  color: var(--accent);
+  white-space: nowrap;
+}
+.accounts-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.accounts-row a.btn {
+  text-decoration: none;
+}
+.accounts-unlink {
+  padding: 4px 8px;
+  font-size: 10.5px;
+}
+.accounts-ok {
+  margin: 8px 0 0 !important;
+  color: var(--accent) !important;
+}
+.accounts-off {
+  font-size: 10.5px;
+  color: var(--ink-faint);
+  text-align: right;
+}
+.accounts-note {
+  margin: 12px 0 0 !important;
+  font-size: 10.5px !important;
+  color: var(--ink-faint) !important;
 }
 
 .ws-grid {

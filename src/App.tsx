@@ -100,7 +100,13 @@ export function App() {
   }
 
   if (!ide.me) {
-    return <Landing configured={ide.configured} />;
+    return (
+      <Landing
+        configured={ide.configured}
+        providers={ide.providers}
+        githubRedirectUri={ide.githubRedirectUri}
+      />
+    );
   }
 
   if (!ide.workspace) {

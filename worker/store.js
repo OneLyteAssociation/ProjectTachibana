@@ -45,6 +45,14 @@ const CREATE_PRESENCE = `CREATE TABLE IF NOT EXISTS presence (
   PRIMARY KEY (workspace_id, sub)
 )`;
 
+const CREATE_ACCOUNT_LINKS = `CREATE TABLE IF NOT EXISTS account_links (
+  provider TEXT NOT NULL,
+  provider_sub TEXT NOT NULL,
+  account TEXT NOT NULL,
+  linked_at INTEGER NOT NULL,
+  PRIMARY KEY (provider, provider_sub)
+)`;
+
 const CREATE_PRESENCE_NEXT = `CREATE TABLE IF NOT EXISTS presence_next (
   workspace_id TEXT NOT NULL,
   sub TEXT NOT NULL,
@@ -121,6 +129,10 @@ async function migrate(db) {
 
   await db.prepare(CREATE_FILES).run();
   await db.prepare(CREATE_PRESENCE).run();
+  await db.prepare(CREATE_ACCOUNT_LINKS).run();
+  await db
+    .prepare("CREATE INDEX IF NOT EXISTS account_links_account ON account_links (account)")
+    .run();
 
   if (legacy) {
     const now = Date.now();
@@ -277,6 +289,30 @@ export function d1Store(db) {
         .run();
     },
 
+    async putFiles(id, entries) {
+      await init();
+      if (!entries || entries.length === 0) return;
+      const now = Date.now();
+      const statements = entries.map((entry) =>
+        db
+          .prepare(
+            `INSERT INTO files (workspace_id, path, content, updated_at)
+             VALUES (?, ?, ?, ?)
+             ON CONFLICT(workspace_id, path) DO UPDATE SET
+               content = excluded.content,
+               updated_at = excluded.updated_at`
+          )
+          .bind(id, entry.path, entry.content, now)
+      );
+      for (let i = 0; i < statements.length; i += 40) {
+        await db.batch(statements.slice(i, i + 40));
+      }
+      await db
+        .prepare("UPDATE workspaces SET updated_at = ? WHERE id = ?")
+        .bind(now, id)
+        .run();
+    },
+
     async createFile(id, target) {
       await init();
       const now = Date.now();
@@ -339,6 +375,87 @@ export function d1Store(db) {
         )
         .bind(id, user.sub, row.name, row.file, row.line, row.status, Date.now())
         .run();
+    },
+
+    async accountOf(provider, providerSub) {
+      await init();
+      const row = await db
+        .prepare("SELECT account FROM account_links WHERE provider = ? AND provider_sub = ?")
+        .bind(provider, providerSub)
+        .first();
+      if (row?.account) return row.account;
+      return provider === "github" ? `github:${providerSub}` : providerSub;
+    },
+
+    async linkedProviders(account) {
+      await init();
+      const { results } = await db
+        .prepare("SELECT provider FROM account_links WHERE account = ? ORDER BY linked_at")
+        .bind(account)
+        .all();
+      return [...new Set((results || []).map((row) => row.provider))];
+    },
+
+    async linkIdentity(provider, providerSub, account) {
+      await init();
+      const existing = await db
+        .prepare("SELECT account FROM account_links WHERE provider = ? AND provider_sub = ?")
+        .bind(provider, providerSub)
+        .first();
+      if (existing?.account) return existing.account === account;
+      await db
+        .prepare(
+          `INSERT OR IGNORE INTO account_links (provider, provider_sub, account, linked_at)
+           VALUES (?, ?, ?, ?)`
+        )
+        .bind(provider, providerSub, account, Date.now())
+        .run();
+      return true;
+    },
+
+    async accountIdentities(account) {
+      await init();
+      const { results } = await db
+        .prepare(
+          "SELECT provider, provider_sub FROM account_links WHERE account = ? ORDER BY linked_at"
+        )
+        .bind(account)
+        .all();
+      return (results || []).map((row) => ({
+        provider: row.provider,
+        providerSub: row.provider_sub,
+      }));
+    },
+
+    async unlinkAccount(account) {
+      await init();
+      if (!account) return;
+      await db.prepare("DELETE FROM account_links WHERE account = ?").bind(account).run();
+    },
+
+    async mergeAccounts(from, to) {
+      await init();
+      if (!from || !to || from === to) return;
+      await db
+        .prepare(
+          `INSERT OR IGNORE INTO members (workspace_id, sub, name, role, joined_at)
+           SELECT workspace_id, ?, name, role, joined_at FROM members WHERE sub = ?`
+        )
+        .bind(to, from)
+        .run();
+      await db
+        .prepare("UPDATE workspaces SET owner_sub = ? WHERE owner_sub = ?")
+        .bind(to, from)
+        .run();
+      await db
+        .prepare(
+          `UPDATE members SET role = 'owner'
+           WHERE sub = ? AND workspace_id IN (SELECT id FROM workspaces WHERE owner_sub = ?)`
+        )
+        .bind(to, to)
+        .run();
+      await db.prepare("DELETE FROM members WHERE sub = ?").bind(from).run();
+      await db.prepare("DELETE FROM presence WHERE sub = ?").bind(from).run();
     },
   };
 }

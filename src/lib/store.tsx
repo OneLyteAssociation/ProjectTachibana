@@ -19,16 +19,21 @@ import { languageOf } from "./files";
 import { runSource } from "./run";
 import { DEFAULT_MODEL, readKey, readModel, writeKey, writeModel } from "./settings";
 import {
+  cloneRepository,
   createFile as createFileRequest,
   createWorkspace as createWorkspaceRequest,
+  linkAccounts,
   loadState,
   loadWorkspaces,
   meFromSession,
   reportPresence,
   saveFile,
   saveFileKeepalive,
+  unlinkAccount,
   type Me,
   type PresenceRow,
+  type SignInProvider,
+  type SignInProviders,
   type WorkspaceInfo,
   type WorkspaceSummary,
   type WorkspaceState,
@@ -64,6 +69,11 @@ type IdeState = {
   workspacesLoading: boolean;
   missing: boolean;
   configured: boolean;
+  providers: SignInProviders;
+  githubRedirectUri: string;
+  provider: SignInProvider | null;
+  linked: SignInProvider[];
+  linkNotice: { ok: boolean; text: string } | null;
   loading: boolean;
   error: string | null;
   apiKey: string;
@@ -98,14 +108,42 @@ type IdeActions = {
   enterWorkspace: (id: string) => void;
   leaveWorkspace: () => void;
   createWorkspace: (name: string) => Promise<string | null>;
+  cloneWorkspace: (url: string) => Promise<string | null>;
   refreshWorkspaces: () => void;
+  unlinkProvider: (provider: SignInProvider) => Promise<string | null>;
 };
+
+type SessionPayload = {
+  configured?: boolean;
+  providers?: { freebuff?: boolean; github?: boolean };
+  github?: { redirectUri?: string };
+  provider?: string | null;
+  linked?: unknown;
+  user?: { sub: string; name?: string; email?: string; picture?: string } | null;
+};
+
+async function readSession(): Promise<SessionPayload | null> {
+  try {
+    const res = await fetch("/auth/session", { cache: "no-store" });
+    return (await res.json().catch(() => null)) as SessionPayload | null;
+  } catch {
+    return null;
+  }
+}
 
 const IdeContext = createContext<(IdeState & IdeActions) | null>(null);
 
 export function IdeProvider({ children }: { children: ReactNode }) {
   const [me, setMe] = useState<Me | null>(null);
   const [configured, setConfigured] = useState(true);
+  const [providers, setProviders] = useState<SignInProviders>({
+    freebuff: true,
+    github: false,
+  });
+  const [githubRedirectUri, setGithubRedirectUri] = useState("");
+  const [provider, setProvider] = useState<SignInProvider | null>(null);
+  const [linked, setLinked] = useState<SignInProvider[]>([]);
+  const [linkNotice, setLinkNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [apiKey, setApiKeyState] = useState(() => readKey());
@@ -134,6 +172,33 @@ export function IdeProvider({ children }: { children: ReactNode }) {
   const [aboutOpen, setAboutOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [newFileOpen, setNewFileOpen] = useState(false);
+
+  const applySession = useCallback((session: SessionPayload | null) => {
+    if (!session || typeof session !== "object") return;
+    if (typeof session.configured === "boolean") setConfigured(session.configured);
+    if (session.providers && typeof session.providers === "object") {
+      setProviders({
+        freebuff: Boolean(session.providers.freebuff),
+        github: Boolean(session.providers.github),
+      });
+    }
+    if (typeof session.github?.redirectUri === "string") {
+      setGithubRedirectUri(session.github.redirectUri);
+    }
+    setProvider(
+      session.provider === "github" || session.provider === "freebuff"
+        ? session.provider
+        : null
+    );
+    setLinked(
+      Array.isArray(session.linked)
+        ? session.linked.filter(
+            (item: unknown): item is SignInProvider =>
+              item === "github" || item === "freebuff"
+          )
+        : []
+    );
+  }, []);
 
   // Edits that wait for the save timer. Each one remembers its workspace,
   // so a flush can still reach the right one after a move.
@@ -205,6 +270,39 @@ export function IdeProvider({ children }: { children: ReactNode }) {
     setWorkspaces(data.workspaces);
   }, []);
 
+  const unlinkProvider = useCallback(
+    async (target: SignInProvider): Promise<string | null> => {
+      await flushSaves();
+      const result = await unlinkAccount(target);
+      if (!result.ok) return result.error;
+      const session = await readSession();
+      applySession(session);
+      const targetLabel = target === "github" ? "GitHub" : "Freebuff";
+      const otherLabel = target === "github" ? "Freebuff" : "GitHub";
+      const text = `${targetLabel} unlinked. ${otherLabel} keeps the workspaces.`;
+      if (!session?.user?.sub) {
+        setMe(null);
+        setWorkspace(null);
+        setWorkspaces([]);
+        setFiles({});
+        setBaseline({});
+        setPeople([]);
+        setOpenTabs([]);
+        setActiveTab(null);
+        pending.current.clear();
+        timers.current.forEach((timer) => window.clearTimeout(timer));
+        timers.current.clear();
+        setLinkNotice({ ok: true, text });
+        return null;
+      }
+      setMe(meFromSession(session.user));
+      await refreshWorkspaces();
+      setLinkNotice({ ok: true, text });
+      return null;
+    },
+    [applySession, flushSaves, refreshWorkspaces]
+  );
+
   const openWorkspace = useCallback(
     async (id: string) => {
       // Finish the edits of the workspace we are on before we swap it out.
@@ -229,16 +327,36 @@ export function IdeProvider({ children }: { children: ReactNode }) {
     [applyState, flushSaves, refreshWorkspaces]
   );
 
-  // Sign in with Freebuff, then open the route: the list or one workspace.
+  // Sign in with GitHub or Freebuff, then open the route: the list or one workspace.
   useEffect(() => {
     let alive = true;
 
     (async () => {
       try {
-        const sessionRes = await fetch("/auth/freebuff/session", { cache: "no-store" });
-        const session = await sessionRes.json().catch(() => null);
+        let session = await readSession();
         if (!alive) return;
-        if (session?.configured === false) setConfigured(false);
+
+        // Back from the second provider's sign-in: join the two accounts.
+        const url = new URL(window.location.href);
+        const link = url.searchParams.get("link");
+        if (session?.user?.sub && (link === "github" || link === "freebuff")) {
+          url.searchParams.delete("link");
+          window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+          const result = await linkAccounts();
+          if (!alive) return;
+          setLinkNotice(
+            result.ok
+              ? {
+                  ok: true,
+                  text: "Accounts linked. Sign in with either account to open the same workspaces.",
+                }
+              : { ok: false, text: result.error }
+          );
+          session = await readSession();
+          if (!alive) return;
+        }
+
+        applySession(session);
         if (!session?.user?.sub) {
           setLoading(false);
           return;
@@ -265,7 +383,7 @@ export function IdeProvider({ children }: { children: ReactNode }) {
     return () => {
       alive = false;
     };
-  }, [openWorkspace, refreshWorkspaces]);
+  }, [applySession, openWorkspace, refreshWorkspaces]);
 
   // Follow browser back and forward, and the links inside the app.
   useEffect(() => {
@@ -312,6 +430,34 @@ export function IdeProvider({ children }: { children: ReactNode }) {
       result.workspace,
       ...list.filter((item) => item.id !== result.workspace.id),
     ]);
+    navigate(workspacePath(result.workspace.id));
+    return null;
+  }, []);
+
+  // Copy a public GitHub repository into a new workspace, then open it.
+  const cloneWorkspace = useCallback(async (raw: string) => {
+    const url = raw.trim();
+    if (!url) return "Paste a GitHub repository link";
+    const result = await cloneRepository(url);
+    if (!result.ok) return result.error;
+    setWorkspaces((list) => [
+      result.workspace,
+      ...list.filter((item) => item.id !== result.workspace.id),
+    ]);
+    const count = result.workspace.files;
+    const lines: TerminalLine[] = [
+      {
+        text: `Cloned ${result.repo}: ${count} file${count === 1 ? "" : "s"}`,
+        tone: "ok",
+      },
+    ];
+    if (result.skipped > 0) {
+      lines.push({
+        text: `${result.skipped} file${result.skipped === 1 ? "" : "s"} skipped (too big or binary).`,
+        tone: "dim",
+      });
+    }
+    setTermLines(lines);
     navigate(workspacePath(result.workspace.id));
     return null;
   }, []);
@@ -683,6 +829,11 @@ export function IdeProvider({ children }: { children: ReactNode }) {
       workspacesLoading,
       missing,
       configured,
+      providers,
+      githubRedirectUri,
+      provider,
+      linked,
+      linkNotice,
       loading,
       error,
       apiKey,
@@ -716,7 +867,9 @@ export function IdeProvider({ children }: { children: ReactNode }) {
       enterWorkspace,
       leaveWorkspace,
       createWorkspace,
+      cloneWorkspace,
       refreshWorkspaces,
+      unlinkProvider,
     }),
     [
       files,
@@ -741,6 +894,11 @@ export function IdeProvider({ children }: { children: ReactNode }) {
       workspacesLoading,
       missing,
       configured,
+      providers,
+      githubRedirectUri,
+      provider,
+      linked,
+      linkNotice,
       loading,
       error,
       apiKey,
@@ -776,7 +934,9 @@ export function IdeProvider({ children }: { children: ReactNode }) {
       enterWorkspace,
       leaveWorkspace,
       createWorkspace,
+      cloneWorkspace,
       refreshWorkspaces,
+      unlinkProvider,
     ]
   );
 

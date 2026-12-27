@@ -10,9 +10,11 @@ export async function nodeStore(dataDir) {
   const legacyFile = path.join(dataDir, "workspace.json");
 
   let workspaces = [];
+  let links = [];
   try {
     const raw = JSON.parse(await readFile(storeFile, "utf8"));
     if (Array.isArray(raw?.workspaces)) workspaces = raw.workspaces;
+    if (Array.isArray(raw?.links)) links = raw.links;
   } catch {
     // No workspaces yet.
   }
@@ -49,7 +51,7 @@ export async function nodeStore(dataDir) {
     saveTimer = setTimeout(async () => {
       try {
         await mkdir(dataDir, { recursive: true });
-        await writeFile(storeFile, JSON.stringify({ workspaces }, null, 2));
+        await writeFile(storeFile, JSON.stringify({ workspaces, links }, null, 2));
       } catch (error) {
         console.error("[workspaces] could not save:", error.message);
       }
@@ -141,6 +143,14 @@ export async function nodeStore(dataDir) {
       persist();
     },
 
+    async putFiles(id, entries) {
+      const workspace = find(id);
+      if (!workspace) return;
+      for (const entry of entries) workspace.files[entry.path] = entry.content;
+      workspace.updatedAt = Date.now();
+      persist();
+    },
+
     async createFile(id, target) {
       const workspace = find(id);
       if (!workspace) return false;
@@ -172,6 +182,75 @@ export async function nodeStore(dataDir) {
         status: "viewing",
       };
       people.set(key, { ...current, ...patch, seen: Date.now() });
+    },
+
+    async accountOf(provider, providerSub) {
+      const row = links.find(
+        (link) => link.provider === provider && link.providerSub === providerSub
+      );
+      if (row?.account) return row.account;
+      return provider === "github" ? `github:${providerSub}` : providerSub;
+    },
+
+    async linkedProviders(account) {
+      return [
+        ...new Set(
+          links.filter((link) => link.account === account).map((link) => link.provider)
+        ),
+      ];
+    },
+
+    async linkIdentity(provider, providerSub, account) {
+      const existing = links.find(
+        (link) => link.provider === provider && link.providerSub === providerSub
+      );
+      if (existing) return existing.account === account;
+      links.push({ provider, providerSub, account, linkedAt: Date.now() });
+      persist();
+      return true;
+    },
+
+    async accountIdentities(account) {
+      return links
+        .filter((link) => link.account === account)
+        .map((link) => ({ provider: link.provider, providerSub: link.providerSub }));
+    },
+
+    async unlinkAccount(account) {
+      if (!account) return;
+      const before = links.length;
+      links = links.filter((link) => link.account !== account);
+      if (links.length !== before) persist();
+    },
+
+    async mergeAccounts(from, to) {
+      if (!from || !to || from === to) return;
+      for (const workspace of workspaces) {
+        if (workspace.owner === from) workspace.owner = to;
+        const targetAlready = workspace.members.some((member) => member.sub === to);
+        const nextMembers = [];
+        for (const member of workspace.members) {
+          if (member.sub === from) {
+            if (!targetAlready) nextMembers.push({ ...member, sub: to });
+            continue;
+          }
+          nextMembers.push(member);
+        }
+        const seen = new Set();
+        workspace.members = nextMembers.filter((member) => {
+          if (seen.has(member.sub)) return false;
+          seen.add(member.sub);
+          return true;
+        });
+        if (workspace.owner === to) {
+          const ownerRow = workspace.members.find((member) => member.sub === to);
+          if (ownerRow) ownerRow.role = "owner";
+        }
+      }
+      for (const key of [...people.keys()]) {
+        if (key.endsWith(`|${from}`)) people.delete(key);
+      }
+      persist();
     },
   };
 }

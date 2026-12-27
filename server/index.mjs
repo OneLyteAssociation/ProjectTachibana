@@ -1,12 +1,12 @@
-// Local dev server: Vite in middleware mode, Freebuff sign-in,
+// Local dev server: Vite in middleware mode, GitHub and Freebuff sign-in,
 // and the shared workspace API. The deployed build runs worker/index.js.
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Readable } from "node:stream";
 import { createServer as createViteServer } from "vite";
-import { createFreebuffAuth } from "@freebuff/auth";
-import { createApi, json } from "./app.js";
+import { createSiteAuth } from "./auth.js";
+import { createApi } from "./app.js";
 import { nodeStore } from "./store-node.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -15,41 +15,22 @@ const previewHost = process.env.PREVIEW_HOST;
 const origin =
   process.env.APP_ORIGIN ||
   (previewHost ? `https://${previewHost}` : `http://localhost:${port}`);
-const clientId = process.env.FREEBUFF_CLIENT_ID || "";
-const issuer = process.env.FREEBUFF_ISSUER || "";
 const insecure =
   origin.startsWith("http://localhost") || origin.startsWith("http://127.0.0.1");
 
-const auth = clientId
-  ? createFreebuffAuth({
-      clientId,
-      baseUrl: origin,
-      ...(issuer ? { issuer } : {}),
-      allowInsecureLocalhost: insecure,
-    })
-  : null;
+const site = createSiteAuth({
+  env: process.env,
+  origin,
+  allowInsecureLocalhost: insecure,
+});
 
 const store = await nodeStore(path.join(root, "data"));
 const api = createApi({ store, origin });
 
-const cached = auth
-  ? auth.wrap(async (request) => {
-      const user = await auth.getUser(request);
-      if (!user) return json({ error: "Sign in required" }, 401);
-      return api(request, user);
-    })
-  : null;
-
 async function route(request) {
   const url = new URL(request.url);
-  if (!auth) {
-    if (url.pathname === "/auth/freebuff/session") {
-      return json({ user: null, configured: false });
-    }
-    return json({ error: "Sign-in is not configured. Set FREEBUFF_CLIENT_ID." }, 503);
-  }
-  if (!url.pathname.startsWith("/api/")) return json({ error: "Not found" }, 404);
-  return cached(request);
+  if (url.pathname.startsWith("/api/")) return site.api(request, api, store);
+  return site.auth(request, store);
 }
 
 /* ── node <-> fetch ──────────────────────────────────────────────────── */
@@ -104,7 +85,7 @@ const vite = await createViteServer({
 
 server.on("request", async (req, res) => {
   const pathname = (req.url || "/").split("?")[0];
-  const isApi = pathname.startsWith("/api/") || pathname.startsWith("/auth/freebuff");
+  const isApi = pathname.startsWith("/api/") || pathname.startsWith("/auth/");
 
   if (!isApi) {
     vite.middlewares(req, res, () => {
@@ -130,5 +111,9 @@ server.on("request", async (req, res) => {
 server.listen(port, "0.0.0.0", () => {
   console.log(`[tachibana] ${origin}`);
   console.log(`[tachibana] listening on http://0.0.0.0:${port}`);
-  if (!auth) console.log("[tachibana] sign-in disabled: FREEBUFF_CLIENT_ID is not set");
+  if (!site.configured) {
+    console.log(
+      "[tachibana] sign-in disabled: set FREEBUFF_CLIENT_ID, or GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET"
+    );
+  }
 });

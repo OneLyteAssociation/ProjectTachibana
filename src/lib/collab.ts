@@ -42,6 +42,73 @@ export type WorkspaceInfo = {
 
 export type Member = { sub: string; name: string; role: string };
 
+export type SignInProvider = "github" | "freebuff";
+export type SignInProviders = { freebuff: boolean; github: boolean };
+
+export type LinkOutcome =
+  | { ok: true; linked: SignInProvider[] }
+  | { ok: false; error: string };
+
+export type UnlinkOutcome =
+  | { ok: true; linked: SignInProvider[] }
+  | { ok: false; error: string };
+
+// Join the GitHub and Freebuff sign-ins that are both present in this browser.
+export async function linkAccounts(): Promise<LinkOutcome> {
+  try {
+    const response = await post("/auth/link", {});
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data?.ok) {
+      return {
+        ok: false,
+        error:
+          typeof data?.error === "string" && data.error
+            ? data.error
+            : "Could not link the accounts.",
+      };
+    }
+    return {
+      ok: true,
+      linked: Array.isArray(data.linked)
+        ? data.linked.filter(
+            (item: unknown): item is SignInProvider =>
+              item === "github" || item === "freebuff"
+          )
+        : [],
+    };
+  } catch {
+    return { ok: false, error: "The server did not answer." };
+  }
+}
+
+// Remove one sign-in from a linked account. The other sign-in keeps the workspaces.
+export async function unlinkAccount(provider: SignInProvider): Promise<UnlinkOutcome> {
+  try {
+    const response = await post("/auth/unlink", { provider });
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data?.ok) {
+      return {
+        ok: false,
+        error:
+          typeof data?.error === "string" && data.error
+            ? data.error
+            : "Could not unlink the account.",
+      };
+    }
+    return {
+      ok: true,
+      linked: Array.isArray(data.linked)
+        ? data.linked.filter(
+            (item: unknown): item is SignInProvider =>
+              item === "github" || item === "freebuff"
+          )
+        : [],
+    };
+  } catch {
+    return { ok: false, error: "The server did not answer." };
+  }
+}
+
 // Same palette as the server, so an avatar keeps its color when the
 // workspace state has not arrived yet.
 const COLORS = [
@@ -128,6 +195,32 @@ export async function createWorkspace(
       return { ok: false, error: message };
     }
     return { ok: true, workspace: data.workspace as WorkspaceSummary };
+  } catch {
+    return { ok: false, error: "The server did not answer." };
+  }
+}
+
+export type CloneOutcome =
+  | { ok: true; workspace: WorkspaceSummary; repo: string; skipped: number }
+  | { ok: false; error: string };
+
+export async function cloneRepository(url: string): Promise<CloneOutcome> {
+  try {
+    const response = await post("/api/clone", { url });
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data?.workspace) {
+      const message =
+        typeof data?.error === "string" && data.error
+          ? data.error
+          : "The server refused the clone.";
+      return { ok: false, error: message };
+    }
+    return {
+      ok: true,
+      workspace: data.workspace as WorkspaceSummary,
+      repo: typeof data.repo === "string" ? data.repo : url,
+      skipped: Number(data.skipped) || 0,
+    };
   } catch {
     return { ok: false, error: "The server did not answer." };
   }
