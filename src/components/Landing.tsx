@@ -9,6 +9,7 @@ import {
   Users,
 } from "lucide-react";
 import type { SignInProviders } from "../lib/collab";
+import { DesktopDownload } from "./DesktopDownload";
 
 type LandingProps = {
   configured: boolean;
@@ -69,9 +70,12 @@ export function Landing({ configured, providers, githubRedirectUri }: LandingPro
           <img className="brand-icon" src="/favicon.svg" alt="" width={20} height={20} />
           <img className="brand-logo" src="/wordmark.svg" alt="project tachibana" />
         </div>
-        <a className="btn btn-primary landing-nav-cta" href={navHref}>
-          Sign in
-        </a>
+        <div className="landing-nav-actions">
+          <DesktopDownload className="btn landing-download" />
+          <a className="btn btn-primary landing-nav-cta" href={navHref}>
+            Sign in
+          </a>
+        </div>
       </nav>
 
       <section className="landing-hero">

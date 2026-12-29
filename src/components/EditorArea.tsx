@@ -1,12 +1,20 @@
-import { ChevronRight, X } from "lucide-react";
+import { ChevronRight, Code, Eye, X } from "lucide-react";
+import { MARKDOWN_PREVIEW } from "../lib/extensions";
+import { isMarkdownPath } from "../lib/languages";
 import { dirtyFiles, useIde } from "../lib/store";
 import { CodeEditor } from "./CodeEditor";
+import { MarkdownPreview } from "./MarkdownPreview";
 import { BottomPanel } from "./BottomPanel";
 
 export function EditorArea() {
   const ide = useIde();
   const path = ide.activeTab;
   const dirty = dirtyFiles(ide);
+  const canPreview =
+    path !== null &&
+    isMarkdownPath(path) &&
+    ide.extensions.includes(MARKDOWN_PREVIEW);
+  const previewing = canPreview && ide.previewTab === path;
 
   const guests = path
     ? ide.collaborators.filter((person) => person.file === path)
@@ -64,27 +72,51 @@ export function EditorArea() {
       {path ? (
         <>
           <div className="breadcrumbs">
-            {path.split("/").map((part, index) => (
-              <span key={part + index} style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>
-                {index > 0 && <ChevronRight size={10} className="crumb-sep" />}
-                <span>{part}</span>
-              </span>
-            ))}
+            <div className="crumb-path">
+              {path.split("/").map((part, index) => (
+                <span key={part + index} style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>
+                  {index > 0 && <ChevronRight size={10} className="crumb-sep" />}
+                  <span>{part}</span>
+                </span>
+              ))}
+            </div>
             {guests.length > 0 && (
               <span style={{ marginLeft: 10, color: guests[0].color }}>
                 {guests.map((person) => person.name.split(" ")[0]).join(", ")} here
               </span>
             )}
+            {canPreview && (
+              <button
+                className="btn btn-ghost md-toggle"
+                data-on={previewing}
+                aria-pressed={previewing}
+                title={previewing ? "Show the Markdown source (Ctrl+Shift+V)" : "Preview the rendered Markdown (Ctrl+Shift+V)"}
+                onClick={() => ide.togglePreview(path)}
+              >
+                {previewing ? <Code size={12} /> : <Eye size={12} />}
+                {previewing ? "Source" : "Preview"}
+              </button>
+            )}
           </div>
 
-          <CodeEditor
-            key={path}
-            path={path}
-            value={ide.files[path] ?? ""}
-            collaborators={guests}
-            onChange={(value) => ide.updateFile(path, value)}
-            onCursor={ide.setCursor}
-          />
+          {previewing ? (
+            <MarkdownPreview
+              key={`preview-${path}`}
+              path={path}
+              source={ide.files[path] ?? ""}
+              files={ide.files}
+              onOpenFile={ide.openFile}
+            />
+          ) : (
+            <CodeEditor
+              key={path}
+              path={path}
+              value={ide.files[path] ?? ""}
+              collaborators={guests}
+              onChange={(value) => ide.updateFile(path, value)}
+              onCursor={ide.setCursor}
+            />
+          )}
         </>
       ) : Object.keys(ide.files).length === 0 ? (
         <div className="editor-empty">

@@ -53,6 +53,7 @@ const BY_EXTENSION: Record<string, LanguageInfo> = {
   jsonc: { label: "JSON", run: null, extension: () => json() },
   md: { label: "Markdown", run: null, extension: () => markdown() },
   mdx: { label: "Markdown", run: null, extension: () => markdown() },
+  markdown: { label: "Markdown", run: null, extension: () => markdown() },
   java: { label: "Java", run: null, extension: () => java() },
   c: { label: "C", run: null, extension: () => cpp() },
   h: { label: "C", run: null, extension: () => cpp() },
@@ -105,4 +106,11 @@ export function runKind(path: string | null): RunKind {
 
 export function canRun(path: string | null): boolean {
   return runKind(path) !== null;
+}
+
+export function isMarkdownPath(path: string | null): boolean {
+  if (!path) return false;
+  const name = path.split("/").pop() ?? path;
+  const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
+  return ext === "md" || ext === "mdx" || ext === "markdown";
 }

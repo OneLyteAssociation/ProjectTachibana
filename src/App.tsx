@@ -29,6 +29,11 @@ export function App() {
         ide.setPalette(true);
         return;
       }
+      if (mod && event.shiftKey && key === "v") {
+        event.preventDefault();
+        ide.togglePreview(ide.activeTab);
+        return;
+      }
       if (mod && event.key === "Enter") {
         event.preventDefault();
         ide.runActiveFile();

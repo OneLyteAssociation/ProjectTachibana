@@ -14,6 +14,11 @@ Live: https://tachibana.freebuff.site
 - **Linked accounts.** Sign in with GitHub, then link Freebuff (or the other way
   round). After that, either account opens the same workspaces and files. You
   can unlink one account later; the other account keeps the workspaces.
+- **Desktop app link.** The landing page, the workspace grid and the title bar
+  link to the [Windows desktop app release](https://github.com/OneLyteAssociation/ProjectTachibanaWin/releases/tag/v0.1.0).
+  The link is hidden when the page runs inside the desktop app. That app is
+  Electron: its preload script sets `window.tachibanaDesktop`, and its user
+  agent names Electron.
 - **Files live on the server.** Everyone in a workspace sees the same tree and
   the same buffers.
 - **Real presence.** The app shows who is signed in, which file they have open,
@@ -26,6 +31,12 @@ Live: https://tachibana.freebuff.site
 - **GitHub or Freebuff accounts.** Sign-in uses a GitHub OAuth App or Freebuff
   (OpenID Connect with PKCE). The app receives a name, an email and a subject
   id. It never sees a password.
+- **Markdown preview.** The Markdown Preview extension (`Ctrl+Shift+X` to
+  open Extensions) turns any `.md` file into a readable page. Open a Markdown
+  file and press **Preview** in the breadcrumb bar (or `Ctrl+Shift+V`). The
+  page renders headings, lists, code blocks, tables, quotes, links and images,
+  and it updates as you or a collaborator edit the source. Raw HTML stays as
+  text. Installed extensions are kept in this browser.
 - **VS Code habits.** Command palette (`Ctrl+P` / `Ctrl+Shift+P`), menus,
   keyboard shortcuts, problems, terminal and output views.
 
@@ -170,6 +181,9 @@ src/
     route.ts          the two page routes, `/` and `/w/<id>`
     settings.ts       OpenRouter key and model on this device
     files.ts          tree building and language names
+    desktop.ts        desktop app detection and release link
+    extensions.ts     extension list and installed state on this device
+    markdown.tsx      Markdown to React renderer for the preview
   styles/globals.css  design tokens and all styles
 server/
   app.js              shared API, used by the Worker and the Node server

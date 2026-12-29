@@ -10,6 +10,7 @@ import {
   X,
 } from "lucide-react";
 import { buildTree, type TreeNode } from "../lib/files";
+import { EXTENSIONS } from "../lib/extensions";
 import { dirtyFiles, useIde } from "../lib/store";
 import { FileIcon } from "./FileIcon";
 import { ContextMenu, type ContextMenuItem } from "./ContextMenu";
@@ -375,40 +376,13 @@ function GitView() {
   );
 }
 
-const EXTENSIONS = [
-  {
-    name: "Tachibana Agent",
-    glyph: "T",
-    color: "var(--accent)",
-    desc: "Inline proposals, review and apply without leaving the buffer.",
-  },
-  {
-    name: "Live Presence",
-    glyph: "P",
-    color: "var(--green)",
-    desc: "Shared cursors, follow mode and a room for every workspace.",
-  },
-  {
-    name: "Typescript Fast",
-    glyph: "TS",
-    color: "var(--blue)",
-    desc: "Type checks on save, inline diagnostics in the gutter.",
-  },
-  {
-    name: "Citrus Theme",
-    glyph: "C",
-    color: "var(--yellow)",
-    desc: "The warm dark theme that ships with Project Tachibana.",
-  },
-];
-
 function ExtensionsView() {
-  const [installed, setInstalled] = useState<string[]>(["Tachibana Agent", "Live Presence"]);
+  const ide = useIde();
 
   return (
     <div>
       {EXTENSIONS.map((ext) => {
-        const isOn = installed.includes(ext.name);
+        const isOn = ide.extensions.includes(ext.name);
         return (
           <div className="ext-row" key={ext.name}>
             <span
@@ -422,11 +396,8 @@ function ExtensionsView() {
               <p>{ext.desc}</p>
               <button
                 className={isOn ? "btn btn-ghost" : "btn"}
-                onClick={() =>
-                  setInstalled((list) =>
-                    isOn ? list.filter((n) => n !== ext.name) : [...list, ext.name]
-                  )
-                }
+                aria-pressed={isOn}
+                onClick={() => ide.toggleExtension(ext.name)}
               >
                 {isOn ? "Disable" : "Install"}
               </button>

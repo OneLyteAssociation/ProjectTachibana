@@ -15,7 +15,9 @@ import {
   type Collaborator,
   type Proposal,
 } from "./ai";
+import { MARKDOWN_PREVIEW, readExtensions, writeExtensions } from "./extensions";
 import { languageOf } from "./files";
+import { isMarkdownPath } from "./languages";
 import { runSource } from "./run";
 import { DEFAULT_MODEL, readKey, readModel, writeKey, writeModel } from "./settings";
 import {
@@ -78,6 +80,8 @@ type IdeState = {
   error: string | null;
   apiKey: string;
   model: string;
+  extensions: string[];
+  previewTab: string | null;
 };
 
 type IdeActions = {
@@ -111,6 +115,8 @@ type IdeActions = {
   cloneWorkspace: (url: string) => Promise<string | null>;
   refreshWorkspaces: () => void;
   unlinkProvider: (provider: SignInProvider) => Promise<string | null>;
+  toggleExtension: (name: string) => void;
+  togglePreview: (path: string | null) => void;
 };
 
 type SessionPayload = {
@@ -148,6 +154,8 @@ export function IdeProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [apiKey, setApiKeyState] = useState(() => readKey());
   const [model, setModelState] = useState(() => readModel());
+  const [extensions, setExtensions] = useState<string[]>(() => readExtensions());
+  const [previewTab, setPreviewTab] = useState<string | null>(null);
 
   const [workspace, setWorkspace] = useState<WorkspaceInfo | null>(null);
   const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>([]);
@@ -320,6 +328,7 @@ export function IdeProvider({ children }: { children: ReactNode }) {
       applyState(state);
       setOpenTabs([]);
       setActiveTab(null);
+      setPreviewTab(null);
       setNewFileOpen(false);
       setPaletteOpen(false);
       setChat([welcomeMessage(state.you.name)]);
@@ -401,6 +410,7 @@ export function IdeProvider({ children }: { children: ReactNode }) {
       setPeople([]);
       setOpenTabs([]);
       setActiveTab(null);
+      setPreviewTab(null);
       setChat([]);
       void refreshWorkspaces();
     };
@@ -536,6 +546,7 @@ export function IdeProvider({ children }: { children: ReactNode }) {
     (path: string) => {
       const remaining = openTabs.filter((tab) => tab !== path);
       setOpenTabs(remaining);
+      setPreviewTab((current) => (current === path ? null : current));
       setActiveTab((current) => {
         if (current !== path) return current;
         const index = openTabs.indexOf(path);
@@ -600,6 +611,29 @@ export function IdeProvider({ children }: { children: ReactNode }) {
       setSidebarOpen(true);
     },
     [view, sidebarOpen]
+  );
+
+  // Extensions: the list is small and lives in this browser.
+  const toggleExtension = useCallback(
+    (name: string) => {
+      const removing = extensions.includes(name);
+      const next = removing
+        ? extensions.filter((item) => item !== name)
+        : [...extensions, name];
+      writeExtensions(next);
+      setExtensions(next);
+      if (removing && name === MARKDOWN_PREVIEW) setPreviewTab(null);
+    },
+    [extensions]
+  );
+
+  // Markdown preview works only while its extension is on.
+  const togglePreview = useCallback(
+    (path: string | null) => {
+      if (!path || !isMarkdownPath(path) || !extensions.includes(MARKDOWN_PREVIEW)) return;
+      setPreviewTab((current) => (current === path ? null : path));
+    },
+    [extensions]
   );
 
   const toggleSidebar = useCallback(() => setSidebarOpen((v) => !v), []);
@@ -838,6 +872,8 @@ export function IdeProvider({ children }: { children: ReactNode }) {
       error,
       apiKey,
       model,
+      extensions,
+      previewTab,
       openFile,
       closeTab,
       updateFile,
@@ -870,6 +906,8 @@ export function IdeProvider({ children }: { children: ReactNode }) {
       cloneWorkspace,
       refreshWorkspaces,
       unlinkProvider,
+      toggleExtension,
+      togglePreview,
     }),
     [
       files,
@@ -903,6 +941,8 @@ export function IdeProvider({ children }: { children: ReactNode }) {
       error,
       apiKey,
       model,
+      extensions,
+      previewTab,
       openFile,
       closeTab,
       updateFile,
@@ -937,6 +977,8 @@ export function IdeProvider({ children }: { children: ReactNode }) {
       cloneWorkspace,
       refreshWorkspaces,
       unlinkProvider,
+      toggleExtension,
+      togglePreview,
     ]
   );
 

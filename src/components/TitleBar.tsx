@@ -16,6 +16,7 @@ import {
 import { useIde } from "../lib/store";
 import { workspacePath } from "../lib/route";
 import { AccountsDialog } from "./AccountsDialog";
+import { DesktopDownload } from "./DesktopDownload";
 
 type MenuItem = {
   label: string;
@@ -243,6 +244,8 @@ export function TitleBar() {
         <button className="icon-btn" onClick={() => ide.setPanelTab("problems")} title="Problems">
           <Bell size={15} />
         </button>
+
+        <DesktopDownload className="icon-btn" iconOnly iconSize={15} />
 
         {ide.shareOpen && (
           <div className="share-pop">

@@ -9,7 +9,8 @@ import {
 import { basicSetup } from "codemirror";
 import { oneDark } from "@codemirror/theme-one-dark";
 import type { Collaborator } from "../lib/ai";
-import { languageExtension } from "../lib/languages";
+import { MARKDOWN_PREVIEW } from "../lib/extensions";
+import { isMarkdownPath, languageExtension } from "../lib/languages";
 import { useIde } from "../lib/store";
 import { ContextMenu, type ContextMenuItem } from "./ContextMenu";
 
@@ -227,12 +228,18 @@ export function CodeEditor({ path, value, collaborators, onChange, onCursor }: P
     instance.focus();
   };
 
+  const canPreview =
+    isMarkdownPath(path) && ide.extensions.includes(MARKDOWN_PREVIEW);
+
   const items: ContextMenuItem[] = [
     { label: "Cut", shortcut: "Ctrl+X", run: () => void cutSelection(), disabled: !selectedText() },
     { label: "Copy", shortcut: "Ctrl+C", run: () => void copySelection(), disabled: !selectedText() },
     { label: "Paste", shortcut: "Ctrl+V", run: () => void pasteText() },
     { label: "Select all", shortcut: "Ctrl+A", run: selectAll },
     { label: "Run file", shortcut: "Ctrl+Enter", run: () => ide.runActiveFile(path), divider: true },
+    ...(canPreview
+      ? [{ label: "Preview markdown", shortcut: "Ctrl+Shift+V", run: () => ide.togglePreview(path) }]
+      : []),
     { label: "Close file", shortcut: "Ctrl+W", run: () => ide.closeTab(path) },
     { label: "Command palette", shortcut: "Ctrl+K", run: () => ide.setPalette(true) },
   ];

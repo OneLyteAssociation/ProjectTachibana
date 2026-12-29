@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Eye,
   FileCode2,
   GitBranch,
   MessageSquarePlus,
@@ -8,13 +9,15 @@ import {
   Sparkles,
   Terminal,
 } from "lucide-react";
+import { MARKDOWN_PREVIEW } from "../lib/extensions";
+import { isMarkdownPath } from "../lib/languages";
 import { useIde } from "../lib/store";
 import { FileIcon } from "./FileIcon";
 
 type Command = {
   label: string;
   hint?: string;
-  icon: "file" | "panel" | "ai" | "git" | "search" | "terminal" | "chat";
+  icon: "file" | "panel" | "ai" | "git" | "search" | "terminal" | "chat" | "preview";
   run: () => void;
 };
 
@@ -140,8 +143,19 @@ export function CommandPalette() {
       run: () => ide.openFile(path),
     }));
 
+    const tab = ide.activeTab;
+    const markdown: Command[] = [];
+    if (tab && isMarkdownPath(tab) && ide.extensions.includes(MARKDOWN_PREVIEW)) {
+      markdown.push({
+        label: ide.previewTab === tab ? "Markdown: Show Source" : "Markdown: Show Preview",
+        hint: "Ctrl+Shift+V",
+        icon: "preview",
+        run: () => ide.togglePreview(tab),
+      });
+    }
+
     void close;
-    return [...base, ...files];
+    return [...base, ...markdown, ...files];
   }, [ide]);
 
   const filtered = commands.filter((command) =>
@@ -169,6 +183,8 @@ export function CommandPalette() {
         return <PanelBottom size={13} color="var(--ink-dim)" />;
       case "chat":
         return <MessageSquarePlus size={13} color="var(--ink-dim)" />;
+      case "preview":
+        return <Eye size={13} color="var(--ink-dim)" />;
       default:
         if (command.label.startsWith("Go to File:")) {
           const name = command.label.replace("Go to File: ", "");

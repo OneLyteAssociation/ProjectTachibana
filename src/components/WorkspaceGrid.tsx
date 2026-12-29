@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { GitBranch, Link2, Plus, X } from "lucide-react";
 import { useIde } from "../lib/store";
 import { AccountsDialog } from "./AccountsDialog";
+import { DesktopDownload } from "./DesktopDownload";
 
 function relative(ts: number) {
   if (!ts) return "just now";
@@ -94,6 +95,10 @@ export function WorkspaceGrid() {
               {ide.me.name}
             </span>
           )}
+          <DesktopDownload
+            className="ws-signout ws-accounts-btn ws-desktop-link"
+            label="Desktop app"
+          />
           <button className="ws-signout ws-accounts-btn" onClick={() => setAccountsOpen(true)}>
             <Link2 size={11} /> Accounts
           </button>
