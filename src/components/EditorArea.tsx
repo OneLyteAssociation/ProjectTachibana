@@ -1,6 +1,7 @@
 import { ChevronRight, Code, Eye, X } from "lucide-react";
 import { MARKDOWN_PREVIEW } from "../lib/extensions";
 import { isMarkdownPath } from "../lib/languages";
+import { toggleTask } from "../lib/markdown";
 import { dirtyFiles, useIde } from "../lib/store";
 import { CodeEditor } from "./CodeEditor";
 import { MarkdownPreview } from "./MarkdownPreview";
@@ -106,6 +107,12 @@ export function EditorArea() {
               source={ide.files[path] ?? ""}
               files={ide.files}
               onOpenFile={ide.openFile}
+              onToggleTask={(line, column) =>
+                ide.updateFile(
+                  path,
+                  toggleTask(ide.files[path] ?? "", line, column)
+                )
+              }
             />
           ) : (
             <CodeEditor

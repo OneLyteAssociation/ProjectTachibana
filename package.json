@@ -33,6 +33,7 @@
     "@codemirror/theme-one-dark": "^6.1.2",
     "@codemirror/view": "^6.33.0",
     "@freebuff/auth": "^0.1.0",
+    "@lezer/highlight": "^1.2.5",
     "codemirror": "^6.0.1",
     "lucide-react": "^0.451.0",
     "react": "^18.3.1",

@@ -34,9 +34,11 @@ Live: https://tachibana.freebuff.site
 - **Markdown preview.** The Markdown Preview extension (`Ctrl+Shift+X` to
   open Extensions) turns any `.md` file into a readable page. Open a Markdown
   file and press **Preview** in the breadcrumb bar (or `Ctrl+Shift+V`). The
-  page renders headings, lists, code blocks, tables, quotes, links and images,
-  and it updates as you or a collaborator edit the source. Raw HTML stays as
-  text. Installed extensions are kept in this browser.
+  page renders headings, lists, code blocks with the editor's One Dark syntax
+  colors, tables, quotes, links and images, and it updates as you or a
+  collaborator edit the source. Click a task checkbox to change its `- [ ]` or
+  `- [x]` marker in the source. Raw HTML stays as text. Installed extensions
+  are kept in this browser.
 - **VS Code habits.** Command palette (`Ctrl+P` / `Ctrl+Shift+P`), menus,
   keyboard shortcuts, problems, terminal and output views.
 

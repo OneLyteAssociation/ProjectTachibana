@@ -2,11 +2,15 @@
 // React nodes and never injects raw HTML, so a file cannot run scripts here.
 
 import { Fragment, type ReactNode } from "react";
+import { highlightTree } from "@lezer/highlight";
+import { oneDarkHighlightStyle } from "@codemirror/theme-one-dark";
+import { codeLanguage } from "./languages";
 
 export type MarkdownOptions = {
   currentPath?: string;
   files?: Record<string, string>;
   openFile?: (path: string) => void;
+  onToggleTask?: (line: number, column: number) => void;
 };
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*([^\s`]*)[ \t]*$/;
@@ -24,6 +28,50 @@ export function renderMarkdown(
   return <Fragment>{parseBlocks(source, options)}</Fragment>;
 }
 
+// Flip one task marker in the source text. The line and column point at the
+// "[" of the marker, so quotes and indentation around it stay the same.
+export function toggleTask(source: string, line: number, column: number): string {
+  const parts = source.split(/(\r\n|\n|\r)/);
+  const index = line * 2;
+  const text = parts[index];
+  if (text === undefined) return source;
+  if (text[column] !== "[" || text[column + 2] !== "]") return source;
+  const mark = text[column + 1];
+  if (mark !== " " && mark !== "x" && mark !== "X") return source;
+  const next = mark === " " ? "x" : " ";
+  parts[index] = text.slice(0, column + 1) + next + text.slice(column + 2);
+  return parts.join("");
+}
+
+// Very long blocks stay plain text so the page does not freeze.
+const MAX_HIGHLIGHT = 20000;
+
+// Color a fenced code block with the editor's One Dark highlight style.
+// MarkdownPreview mounts the style's CSS rules for these spans.
+function highlightCode(code: string, tag: string): ReactNode {
+  const language = tag ? codeLanguage(tag) : null;
+  if (!language || code.length > MAX_HIGHLIGHT) return code;
+  try {
+    const tree = language.parser.parse(code);
+    const parts: ReactNode[] = [];
+    let pos = 0;
+    let key = 0;
+    highlightTree(tree, oneDarkHighlightStyle, (from, to, classes) => {
+      if (from > pos) parts.push(code.slice(pos, from));
+      parts.push(
+        <span key={`tok-${key++}`} className={classes}>
+          {code.slice(from, to)}
+        </span>
+      );
+      pos = to;
+    });
+    if (pos < code.length) parts.push(code.slice(pos));
+    return parts;
+  } catch {
+    return code;
+  }
+}
+
 function isBlockStart(line: string): boolean {
   return (
     FENCE.test(line) ||
@@ -34,11 +82,26 @@ function isBlockStart(line: string): boolean {
   );
 }
 
-function parseBlocks(source: string, options: MarkdownOptions): ReactNode[] {
+type LineOrigin = { line: number; column: number };
+
+// Some blocks (lists, blockquotes) build their text from other lines. This
+// origin marks lines that cannot be tied back to a place in the file.
+const NO_ORIGIN: LineOrigin = { line: -1, column: -1 };
+
+function parseBlocks(
+  source: string,
+  options: MarkdownOptions,
+  origin?: LineOrigin[]
+): ReactNode[] {
   const lines = source.replace(/\r\n?/g, "\n").split("\n");
   const out: ReactNode[] = [];
   let i = 0;
   let key = 0;
+
+  // Where a line of this block sits in the file. A blockquote line keeps the
+  // columns it had before the quote mark was removed.
+  const at = (index: number): LineOrigin =>
+    origin ? origin[index] ?? NO_ORIGIN : { line: index, column: 0 };
 
   const push = (node: ReactNode) => {
     out.push(<Fragment key={`b${key++}`}>{node}</Fragment>);
@@ -72,7 +135,7 @@ function parseBlocks(source: string, options: MarkdownOptions): ReactNode[] {
         <div className="md-code">
           {lang && <span className="md-code-lang">{lang}</span>}
           <pre>
-            <code>{body.join("\n")}</code>
+            <code>{highlightCode(body.join("\n"), lang)}</code>
           </pre>
         </div>
       );
@@ -94,13 +157,21 @@ function parseBlocks(source: string, options: MarkdownOptions): ReactNode[] {
 
     if (QUOTE.test(line)) {
       const body: string[] = [];
+      const map: LineOrigin[] = [];
       while (i < lines.length) {
         const match = QUOTE.exec(lines[i]);
         if (!match) break;
+        const start = at(i);
         body.push(match[1]);
+        map.push({
+          line: start.line,
+          column: start.column + (lines[i].length - match[1].length),
+        });
         i++;
       }
-      push(<blockquote>{parseBlocks(body.join("\n"), options)}</blockquote>);
+      push(
+        <blockquote>{parseBlocks(body.join("\n"), options, map)}</blockquote>
+      );
       continue;
     }
 
@@ -146,7 +217,7 @@ function parseBlocks(source: string, options: MarkdownOptions): ReactNode[] {
     }
 
     if (matchListItem(line)) {
-      const parsed = parseList(lines, i, options);
+      const parsed = parseList(lines, i, options, at);
       parsed.nodes.forEach((node) => out.push(node));
       i = parsed.next;
       continue;
@@ -252,6 +323,8 @@ type ListItem = {
   lines: string[];
   task: boolean;
   checked: boolean;
+  line: number;
+  column: number;
   lists: ListFrame[];
 };
 
@@ -260,6 +333,7 @@ type ListMatch = {
   ordered: boolean;
   start: number;
   text: string;
+  textStart: number;
 };
 
 function indentWidth(prefix: string): number {
@@ -278,11 +352,13 @@ function matchListItem(line: string): ListMatch | null {
   if (!match) return null;
   const marker = match[2];
   const ordered = /\d/.test(marker);
+  const text = match[3] ?? "";
   return {
     indent: indentWidth(match[1]),
     ordered,
     start: ordered ? parseInt(marker, 10) : 1,
-    text: match[3] ?? "",
+    text,
+    textStart: line.length - text.length,
   };
 }
 
@@ -295,7 +371,8 @@ function readTask(line: string): { task: boolean; checked: boolean; text: string
 function parseList(
   lines: string[],
   start: number,
-  options: MarkdownOptions
+  options: MarkdownOptions,
+  lineAt: (index: number) => LineOrigin
 ): { nodes: ReactNode[]; next: number } {
   const tops: ListFrame[] = [];
   const stack: ListFrame[] = [];
@@ -309,12 +386,15 @@ function parseList(
     items: [],
   });
 
-  const addItem = (frame: ListFrame, match: ListMatch): ListItem => {
+  const addItem = (frame: ListFrame, match: ListMatch, index: number): ListItem => {
     const task = readTask(match.text);
+    const start = lineAt(index);
     const item: ListItem = {
       lines: [task.text],
       task: task.task,
       checked: task.checked,
+      line: start.line,
+      column: start.column + match.textStart,
       lists: [],
     };
     frame.items.push(item);
@@ -348,7 +428,7 @@ function parseList(
         const frame = newFrame(match);
         tops.push(frame);
         stack.push(frame);
-        current = addItem(frame, match);
+        current = addItem(frame, match, i);
         i++;
         continue;
       }
@@ -361,7 +441,7 @@ function parseList(
         const frame = newFrame(match);
         tops.push(frame);
         stack.push(frame);
-        current = addItem(frame, match);
+        current = addItem(frame, match, i);
         i++;
         continue;
       }
@@ -373,7 +453,7 @@ function parseList(
         const owner = frame.items[frame.items.length - 1];
         owner.lists.push(child);
         stack.push(child);
-        current = addItem(child, match);
+        current = addItem(child, match, i);
         i++;
         continue;
       }
@@ -390,12 +470,12 @@ function parseList(
           tops.push(next);
         }
         stack.push(next);
-        current = addItem(next, match);
+        current = addItem(next, match, i);
         i++;
         continue;
       }
 
-      current = addItem(frame, match);
+      current = addItem(frame, match, i);
       i++;
       continue;
     }
@@ -420,20 +500,25 @@ function parseList(
       <Tag key={key} start={frame.ordered && frame.start !== 1 ? frame.start : undefined}>
         {frame.items.map((item, index) => {
           const itemKey = `${key}-i${index}`;
+          const toggle =
+            item.task && item.line >= 0 ? options.onToggleTask : undefined;
           return (
             <li key={itemKey} className={item.task ? "md-task" : undefined}>
               {item.task && (
                 <input
                   type="checkbox"
                   checked={item.checked}
-                  readOnly
-                  tabIndex={-1}
+                  readOnly={!toggle}
+                  tabIndex={toggle ? undefined : -1}
                   aria-label={item.checked ? "Done" : "To do"}
+                  onChange={
+                    toggle ? () => toggle(item.line, item.column) : undefined
+                  }
                 />
               )}
               {item.lines.length === 1
                 ? inline(item.lines[0], options, `${itemKey}-t`)
-                : parseBlocks(item.lines.join("\n"), options)}
+                : parseBlocks(item.lines.join("\n"), options, [])}
               {item.lists.map((child, childIndex) =>
                 renderFrame(child, `${itemKey}-l${childIndex}`)
               )}

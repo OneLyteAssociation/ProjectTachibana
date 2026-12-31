@@ -1,7 +1,7 @@
 // What each file is, and which ones this app can run.
 
-import type { Extension } from "@codemirror/state";
-import { StreamLanguage } from "@codemirror/language";
+import { EditorState, type Extension } from "@codemirror/state";
+import { language, StreamLanguage, type Language } from "@codemirror/language";
 import { javascript } from "@codemirror/lang-javascript";
 import { css } from "@codemirror/lang-css";
 import { json } from "@codemirror/lang-json";
@@ -113,4 +113,84 @@ export function isMarkdownPath(path: string | null): boolean {
   const name = path.split("/").pop() ?? path;
   const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
   return ext === "md" || ext === "mdx" || ext === "markdown";
+}
+
+// Fence info strings (```ts) to the file extensions this app can parse.
+// Names the app has no parser for stay plain text.
+const CODE_TAGS: Record<string, string> = {
+  js: "js",
+  javascript: "js",
+  node: "js",
+  mjs: "js",
+  cjs: "js",
+  jsx: "jsx",
+  ts: "ts",
+  typescript: "ts",
+  tsx: "tsx",
+  py: "py",
+  python: "py",
+  python3: "py",
+  html: "html",
+  htm: "html",
+  xml: "xml",
+  svg: "xml",
+  css: "css",
+  scss: "scss",
+  less: "less",
+  json: "json",
+  jsonc: "json",
+  md: "md",
+  markdown: "md",
+  mdx: "mdx",
+  java: "java",
+  c: "c",
+  h: "h",
+  cpp: "cpp",
+  "c++": "cpp",
+  cc: "cpp",
+  cxx: "cpp",
+  hpp: "hpp",
+  rs: "rs",
+  rust: "rs",
+  go: "go",
+  golang: "go",
+  php: "php",
+  sql: "sql",
+  mysql: "sql",
+  postgres: "sql",
+  postgresql: "sql",
+  sqlite: "sql",
+  yaml: "yaml",
+  yml: "yml",
+  sh: "sh",
+  bash: "bash",
+  zsh: "zsh",
+  shell: "sh",
+  console: "sh",
+  rb: "rb",
+  ruby: "rb",
+  lua: "lua",
+  toml: "toml",
+};
+
+const codeParsers = new Map<string, Language | null>();
+
+// The parser for a fenced code block, from its info string.
+export function codeLanguage(tag: string): Language | null {
+  const name = tag.trim().toLowerCase();
+  if (codeParsers.has(name)) return codeParsers.get(name) ?? null;
+  const path =
+    name === "dockerfile" || name === "docker"
+      ? "Dockerfile"
+      : CODE_TAGS[name]
+        ? `block.${CODE_TAGS[name]}`
+        : null;
+  const lang = path
+    ? EditorState.create({
+        doc: "",
+        extensions: [languageExtension(path)],
+      }).facet(language)
+    : null;
+  codeParsers.set(name, lang);
+  return lang;
 }

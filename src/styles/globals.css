@@ -1048,6 +1048,9 @@ textarea {
   vertical-align: -1px;
   accent-color: var(--accent);
 }
+.md-body li.md-task > input:not([readonly]) {
+  cursor: pointer;
+}
 .md-body hr {
   margin: 18px 0;
   border: none;
