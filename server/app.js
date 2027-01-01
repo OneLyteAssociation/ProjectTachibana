@@ -80,6 +80,31 @@ export function cleanPath(value) {
   return trimmed;
 }
 
+// Image files come from cloned repositories, so their names can hold any
+// printable text. The path must still stay inside the workspace.
+function cleanAssetPath(value) {
+  if (typeof value !== "string") return null;
+  if (!value || value.length > 200 || value.startsWith("/") || value.includes("\\")) {
+    return null;
+  }
+  if (/[\u0000-\u001f\u007f]/.test(value)) return null;
+  const parts = value.split("/");
+  if (parts.some((part) => !part || part === "." || part === ".." || part === ".git")) {
+    return null;
+  }
+  return value;
+}
+
+// Only these image types leave the server, each with a fixed type header.
+const IMAGE_MIME = new Set(["image/png", "image/jpeg"]);
+
+function bytesFromBase64(data) {
+  const binary = atob(data);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
 function cleanName(value) {
   if (typeof value !== "string") return null;
   const name = value.trim().replace(/\s+/g, " ");
@@ -149,8 +174,9 @@ export function createApi({ store, origin }) {
         return json({ error: "That workspace does not exist." }, 404);
       }
       await store.ensureMember(id, user);
-      const [files, rows, members] = await Promise.all([
+      const [files, assets, rows, members] = await Promise.all([
         store.files(id),
+        store.assets(id),
         store.presence(id),
         store.members(id),
       ]);
@@ -165,8 +191,42 @@ export function createApi({ store, origin }) {
         },
         members,
         files,
+        assets,
         presence: rows.map(decorate),
         you: me,
+      });
+    }
+
+    // One image file from a workspace. The workspace state holds only the
+    // image paths, so polling stays small and each picture loads on its own.
+    if (route === "/api/asset" && request.method === "GET") {
+      const id = url.searchParams.get("workspace") || "";
+      const workspace = await store.getWorkspace(id);
+      if (!workspace) {
+        return json({ error: "That workspace does not exist." }, 404);
+      }
+      await store.ensureMember(id, user);
+      const path = cleanAssetPath(url.searchParams.get("path"));
+      if (!path) return json({ error: "Bad image path" }, 400);
+      const asset = await store.asset(id, path);
+      if (!asset || !IMAGE_MIME.has(asset.mime)) {
+        return json({ error: "Image not found" }, 404);
+      }
+      let bytes;
+      try {
+        bytes = bytesFromBase64(asset.data);
+      } catch {
+        return json({ error: "Image not found" }, 404);
+      }
+      return new Response(bytes, {
+        status: 200,
+        headers: {
+          "content-type": asset.mime,
+          "content-length": String(bytes.byteLength),
+          "cache-control": "private, max-age=3600",
+          "x-content-type-options": "nosniff",
+          "cross-origin-resource-policy": "same-origin",
+        },
       });
     }
 
@@ -238,6 +298,7 @@ export function createApi({ store, origin }) {
         ownerName: displayName(user),
       });
       await store.putFiles(id, result.files);
+      await store.putAssets(id, result.assets);
       return json(
         {
           workspace: {
@@ -245,7 +306,7 @@ export function createApi({ store, origin }) {
             name,
             owner: user.sub,
             role: "owner",
-            files: result.files.length,
+            files: result.files.length + result.assets.length,
             members: 1,
             createdAt: now,
             updatedAt: now,

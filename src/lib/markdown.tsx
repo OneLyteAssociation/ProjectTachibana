@@ -9,6 +9,10 @@ import { codeLanguage } from "./languages";
 export type MarkdownOptions = {
   currentPath?: string;
   files?: Record<string, string>;
+  // Paths of PNG and JPEG files in the workspace. Their bytes stay out of the
+  // text state and load from assetUrl() when the picture is shown.
+  assets?: string[];
+  assetUrl?: (path: string) => string | null;
   openFile?: (path: string) => void;
   onToggleTask?: (line: number, column: number) => void;
 };
@@ -616,11 +620,9 @@ function inline(text: string, options: MarkdownOptions, prefix = "i"): ReactNode
       if (parsed) {
         const alt = plainText(parsed.label);
         const src = parsed.url.trim();
-        if (/^https?:\/\//i.test(src)) {
-          add(<img key={key()} src={src} alt={alt} loading="lazy" />);
-        } else {
-          plain += alt || src;
-        }
+        const image = imageNode(src, alt, key(), options);
+        if (image) add(image);
+        else plain += alt || src;
         i = parsed.end;
         continue;
       }
@@ -861,6 +863,72 @@ function resolvePath(currentPath: string | undefined, target: string): string {
     else parts.push(part);
   }
   return parts.join("/");
+}
+
+/* ── Images ─────────────────────────────────────────────────────────── */
+
+// Very large pictures stay as plain alt text so the page does not freeze.
+const MAX_SVG = 500_000;
+
+// A web image, or an SVG, PNG or JPEG file in the workspace by relative
+// path. SVG text becomes a data URL; PNG and JPEG bytes load from their own
+// same-origin URL. Either way the browser draws an <img> tag, and the page
+// never gets raw HTML.
+function imageNode(
+  raw: string,
+  alt: string,
+  key: string,
+  options: MarkdownOptions
+): ReactNode | null {
+  if (/^https?:\/\//i.test(raw)) {
+    return <img key={key} src={raw} alt={alt} loading="lazy" decoding="async" />;
+  }
+  // Other schemes (data:, javascript:, file:) and empty paths do not load.
+  if (!raw || /^[a-z][a-z0-9+.-]*:/i.test(raw)) return null;
+  const target = resolvePath(options.currentPath, decode(raw));
+  if (/\.svg$/i.test(target)) {
+    if (
+      !options.files ||
+      !Object.prototype.hasOwnProperty.call(options.files, target)
+    ) {
+      return null;
+    }
+    const url = svgDataUrl(options.files[target]);
+    if (!url) return null;
+    return <img key={key} src={url} alt={alt} loading="lazy" decoding="async" />;
+  }
+  if (
+    /\.(png|jpe?g)$/i.test(target) &&
+    options.assets?.includes(target) &&
+    options.assetUrl
+  ) {
+    const url = options.assetUrl(target);
+    if (!url) return null;
+    return <img key={key} src={url} alt={alt} loading="lazy" decoding="async" />;
+  }
+  return null;
+}
+
+// Turn one SVG file into a data URL. Anything that is not a plain SVG
+// picture, or that carries script, stays as alt text.
+function svgDataUrl(source: string): string | null {
+  const text = source.replace(/^\uFEFF/, "").trim();
+  if (!text || text.length > MAX_SVG) return null;
+  const start =
+    /^(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*(?:<!DOCTYPE svg[^>]*>\s*)?<svg[\s>]/i;
+  if (!start.test(text)) return null;
+  if (
+    /<script[\s>]/i.test(text) ||
+    /<foreignObject[\s>]/i.test(text) ||
+    /javascript:/i.test(text)
+  ) {
+    return null;
+  }
+  try {
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(text)}`;
+  } catch {
+    return null;
+  }
 }
 
 function renderLink(

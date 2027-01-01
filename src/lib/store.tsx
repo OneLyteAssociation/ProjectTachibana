@@ -48,6 +48,7 @@ export type TerminalLine = { text: string; tone?: "dim" | "ok" | "err" | "ai" };
 
 type IdeState = {
   files: Record<string, string>;
+  assets: string[];
   baseline: Record<string, string>;
   openTabs: string[];
   activeTab: string | null;
@@ -163,6 +164,7 @@ export function IdeProvider({ children }: { children: ReactNode }) {
   const [missing, setMissing] = useState(false);
 
   const [files, setFiles] = useState<Record<string, string>>({});
+  const [assets, setAssets] = useState<string[]>([]);
   const [baseline, setBaseline] = useState<Record<string, string>>({});
   const [people, setPeople] = useState<PresenceRow[]>([]);
   const [openTabs, setOpenTabs] = useState<string[]>([]);
@@ -264,6 +266,7 @@ export function IdeProvider({ children }: { children: ReactNode }) {
     setWorkspace(state.workspace);
     setMe(state.you);
     setFiles(state.files);
+    setAssets(state.assets ?? []);
     setBaseline(state.files);
     setPeople(state.presence);
     setMissing(false);
@@ -293,6 +296,7 @@ export function IdeProvider({ children }: { children: ReactNode }) {
         setWorkspace(null);
         setWorkspaces([]);
         setFiles({});
+        setAssets([]);
         setBaseline({});
         setPeople([]);
         setOpenTabs([]);
@@ -406,6 +410,7 @@ export function IdeProvider({ children }: { children: ReactNode }) {
       setWorkspace(null);
       setMissing(false);
       setFiles({});
+      setAssets([]);
       setBaseline({});
       setPeople([]);
       setOpenTabs([]);
@@ -492,6 +497,7 @@ export function IdeProvider({ children }: { children: ReactNode }) {
         return next;
       };
       setFiles(merge);
+      setAssets(state.assets ?? []);
       setBaseline(merge);
     };
 
@@ -842,6 +848,7 @@ export function IdeProvider({ children }: { children: ReactNode }) {
   const value = useMemo(
     () => ({
       files,
+      assets,
       baseline,
       openTabs,
       activeTab,
@@ -911,6 +918,7 @@ export function IdeProvider({ children }: { children: ReactNode }) {
     }),
     [
       files,
+      assets,
       baseline,
       openTabs,
       activeTab,

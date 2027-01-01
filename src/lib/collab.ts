@@ -152,6 +152,8 @@ export type WorkspaceState = {
   workspace: WorkspaceInfo;
   members: Member[];
   files: Record<string, string>;
+  // Paths of the PNG and JPEG files. Their bytes load from assetUrl().
+  assets?: string[];
   presence: PresenceRow[];
   you: Me;
 };
@@ -251,4 +253,10 @@ export function reportPresence(
   status: "editing" | "viewing" | "idle"
 ) {
   return post("/api/presence", { workspace, file, line, status });
+}
+
+// Same-origin URL for one image file in a workspace. The workspace state keeps
+// only the path, so the picture arrives when something shows it.
+export function assetUrl(workspace: string, path: string): string {
+  return `/api/asset?workspace=${encodeURIComponent(workspace)}&path=${encodeURIComponent(path)}`;
 }

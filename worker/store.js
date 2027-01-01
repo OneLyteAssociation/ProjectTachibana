@@ -34,6 +34,17 @@ const CREATE_FILES_NEXT = `CREATE TABLE IF NOT EXISTS files_next (
   PRIMARY KEY (workspace_id, path)
 )`;
 
+// PNG and JPEG files live here, apart from the text files. The workspace state
+// reads only the paths; the bytes leave the database when a picture loads.
+const CREATE_ASSETS = `CREATE TABLE IF NOT EXISTS assets (
+  workspace_id TEXT NOT NULL,
+  path TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  data TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (workspace_id, path)
+)`;
+
 const CREATE_PRESENCE = `CREATE TABLE IF NOT EXISTS presence (
   workspace_id TEXT NOT NULL,
   sub TEXT NOT NULL,
@@ -128,6 +139,7 @@ async function migrate(db) {
   }
 
   await db.prepare(CREATE_FILES).run();
+  await db.prepare(CREATE_ASSETS).run();
   await db.prepare(CREATE_PRESENCE).run();
   await db.prepare(CREATE_ACCOUNT_LINKS).run();
   await db
@@ -166,7 +178,8 @@ export function d1Store(db) {
         .prepare(
           `SELECT w.id, w.name, w.owner_sub AS owner,
                   w.created_at AS createdAt, w.updated_at AS updatedAt,
-                  (SELECT COUNT(*) FROM files f WHERE f.workspace_id = w.id) AS files,
+                  (SELECT COUNT(*) FROM files f WHERE f.workspace_id = w.id)
+                    + (SELECT COUNT(*) FROM assets a WHERE a.workspace_id = w.id) AS files,
                   (SELECT COUNT(*) FROM members m WHERE m.workspace_id = w.id) AS members
            FROM workspaces w
            WHERE w.owner_sub IS NULL
@@ -311,6 +324,47 @@ export function d1Store(db) {
         .prepare("UPDATE workspaces SET updated_at = ? WHERE id = ?")
         .bind(now, id)
         .run();
+    },
+
+    async putAssets(id, entries) {
+      await init();
+      if (!entries || entries.length === 0) return;
+      const now = Date.now();
+      for (const entry of entries) {
+        await db
+          .prepare(
+            `INSERT INTO assets (workspace_id, path, mime, data, updated_at)
+             VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT(workspace_id, path) DO UPDATE SET
+               mime = excluded.mime,
+               data = excluded.data,
+               updated_at = excluded.updated_at`
+          )
+          .bind(id, entry.path, entry.mime, entry.data, now)
+          .run();
+      }
+      await db
+        .prepare("UPDATE workspaces SET updated_at = ? WHERE id = ?")
+        .bind(now, id)
+        .run();
+    },
+
+    async assets(id) {
+      await init();
+      const { results } = await db
+        .prepare("SELECT path FROM assets WHERE workspace_id = ? ORDER BY path")
+        .bind(id)
+        .all();
+      return (results || []).map((row) => row.path);
+    },
+
+    async asset(id, target) {
+      await init();
+      const row = await db
+        .prepare("SELECT mime, data FROM assets WHERE workspace_id = ? AND path = ?")
+        .bind(id, target)
+        .first();
+      return row ? { mime: row.mime, data: row.data } : null;
     },
 
     async createFile(id, target) {

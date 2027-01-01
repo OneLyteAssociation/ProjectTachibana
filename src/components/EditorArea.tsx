@@ -1,8 +1,10 @@
 import { ChevronRight, Code, Eye, X } from "lucide-react";
+import { assetUrl } from "../lib/collab";
 import { MARKDOWN_PREVIEW } from "../lib/extensions";
 import { isMarkdownPath } from "../lib/languages";
 import { toggleTask } from "../lib/markdown";
 import { dirtyFiles, useIde } from "../lib/store";
+import { AssetPreview } from "./AssetPreview";
 import { CodeEditor } from "./CodeEditor";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { BottomPanel } from "./BottomPanel";
@@ -16,6 +18,7 @@ export function EditorArea() {
     isMarkdownPath(path) &&
     ide.extensions.includes(MARKDOWN_PREVIEW);
   const previewing = canPreview && ide.previewTab === path;
+  const isAsset = path !== null && ide.assets.includes(path);
 
   const guests = path
     ? ide.collaborators.filter((person) => person.file === path)
@@ -100,12 +103,20 @@ export function EditorArea() {
             )}
           </div>
 
-          {previewing ? (
+          {isAsset ? (
+            <AssetPreview
+              key={`asset-${path}`}
+              path={path}
+              src={ide.workspace ? assetUrl(ide.workspace.id, path) : ""}
+            />
+          ) : previewing ? (
             <MarkdownPreview
               key={`preview-${path}`}
               path={path}
               source={ide.files[path] ?? ""}
               files={ide.files}
+              assets={ide.assets}
+              workspaceId={ide.workspace?.id ?? ""}
               onOpenFile={ide.openFile}
               onToggleTask={(line, column) =>
                 ide.updateFile(
@@ -125,7 +136,7 @@ export function EditorArea() {
             />
           )}
         </>
-      ) : Object.keys(ide.files).length === 0 ? (
+      ) : Object.keys(ide.files).length === 0 && ide.assets.length === 0 ? (
         <div className="editor-empty">
           <div className="logo">⌘</div>
           <p>This workspace is empty</p>

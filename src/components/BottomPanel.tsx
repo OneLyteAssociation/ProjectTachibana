@@ -5,7 +5,7 @@ import { dirtyFiles, useIde, type PanelTab } from "../lib/store";
 type Line = { text: string; tone?: "dim" | "ok" | "err" | "ai" };
 
 function bootLines(ide: ReturnType<typeof useIde>): Line[] {
-  const files = Object.keys(ide.files).length;
+  const files = Object.keys(ide.files).length + ide.assets.length;
   const people = [ide.me?.name, ...ide.collaborators.map((p) => p.name)].filter(
     Boolean
   );
@@ -111,7 +111,10 @@ function Terminal() {
         ide.runActiveFile(argument || ide.activeTab || undefined);
         break;
       case "ls":
-        push({ text: Object.keys(ide.files).join("  "), tone: "dim" });
+        push({
+          text: [...Object.keys(ide.files), ...ide.assets].join("  "),
+          tone: "dim",
+        });
         break;
       case "cat": {
         if (!argument) {
@@ -246,7 +249,7 @@ function Output() {
   const ide = useIde();
   const changes = dirtyFiles(ide).length;
 
-  const files = Object.keys(ide.files).length;
+  const files = Object.keys(ide.files).length + ide.assets.length;
   const lines = [
     {
       time: "now",

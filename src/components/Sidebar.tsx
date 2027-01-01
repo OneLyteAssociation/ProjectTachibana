@@ -72,7 +72,15 @@ function Explorer() {
     new Set(["docs", "src/components"])
   );
 
-  const tree = useMemo(() => buildTree(Object.keys(ide.files)), [ide.files]);
+  const tree = useMemo(
+    () => buildTree([...new Set([...Object.keys(ide.files), ...ide.assets])]),
+    [ide.files, ide.assets]
+  );
+  const fileCount =
+    Object.keys(ide.files).length +
+    ide.assets.filter(
+      (path) => !Object.prototype.hasOwnProperty.call(ide.files, path)
+    ).length;
   const changes = dirtyFiles(ide);
 
   const [draft, setDraft] = useState("");
@@ -209,10 +217,10 @@ function Explorer() {
       )}
 
       <div className="sidebar-note">
-        {Object.keys(ide.files).length} files ·{" "}
+        {fileCount} files ·{" "}
         {ide.collaborators.length + 1} in this workspace
       </div>
-      {Object.keys(ide.files).length === 0 && !ide.newFileOpen && (
+      {fileCount === 0 && !ide.newFileOpen && (
         <div className="sidebar-note">
           This workspace is empty. Use + above to create the first file.
         </div>

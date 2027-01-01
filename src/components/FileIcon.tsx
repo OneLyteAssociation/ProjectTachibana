@@ -1,4 +1,4 @@
-import { Braces, FileCode2, FileJson, FileText, Settings } from "lucide-react";
+import { Braces, FileCode2, FileJson, FileText, Image as ImageIcon, Settings } from "lucide-react";
 
 const MAP: Record<string, { icon: typeof FileText; color: string }> = {
   ts: { icon: FileCode2, color: "var(--blue)" },
@@ -8,6 +8,9 @@ const MAP: Record<string, { icon: typeof FileText; color: string }> = {
   css: { icon: Braces, color: "var(--violet)" },
   json: { icon: FileJson, color: "var(--yellow)" },
   md: { icon: FileText, color: "var(--blue)" },
+  png: { icon: ImageIcon, color: "var(--accent)" },
+  jpg: { icon: ImageIcon, color: "var(--accent)" },
+  jpeg: { icon: ImageIcon, color: "var(--accent)" },
 };
 
 export function FileIcon({ name, size = 14 }: { name: string; size?: number }) {

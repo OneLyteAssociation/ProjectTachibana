@@ -36,7 +36,10 @@ Live: https://tachibana.freebuff.site
   file and press **Preview** in the breadcrumb bar (or `Ctrl+Shift+V`). The
   page renders headings, lists, code blocks with the editor's One Dark syntax
   colors, tables, quotes, links and images, and it updates as you or a
-  collaborator edit the source. Click a task checkbox to change its `- [ ]` or
+  collaborator edit the source. Images load from `https` links or from
+  workspace files by relative path. SVG files become data URLs. PNG and JPEG
+  files load from `/api/asset` as they scroll into view, and open in their own
+  tab from the explorer. Click a task checkbox to change its `- [ ]` or
   `- [x]` marker in the source. Raw HTML stays as text. Installed extensions
   are kept in this browser.
 - **VS Code habits.** Command palette (`Ctrl+P` / `Ctrl+Shift+P`), menus,
@@ -134,7 +137,8 @@ same origin.
 | --- | --- |
 | `GET /api/workspaces` | Your workspaces, with file and member counts, plus your profile |
 | `POST /api/workspaces` | Make a workspace: `{ name }` |
-| `GET /api/state?workspace=<id>` | One workspace: files, presence, members, you |
+| `GET /api/state?workspace=<id>` | One workspace: files, image paths, presence, members, you |
+| `GET /api/asset?workspace=<id>&path=<path>` | One PNG or JPEG image file from a workspace |
 | `POST /api/file` | Save one file: `{ workspace, path, content }` |
 | `POST /api/file/create` | Create an empty file: `{ workspace, path }` |
 | `POST /api/presence` | Heartbeat: `{ workspace, file, line, status }` |
@@ -156,7 +160,8 @@ grid.
 
 Limits: a workspace name is 1 to 60 characters. A path is at most 200
 characters and uses letters, digits, `_@.-/ `. A file is at most 500 KB. A body
-is at most 1 MB.
+is at most 1 MB. A cloned PNG or JPEG is at most 1 MB, and a clone keeps at
+most 4 MB of images.
 
 ## How presence stays cheap
 
@@ -165,6 +170,10 @@ There is no WebSocket in the deployed build. The client polls
 every 30 seconds. A person who sends no heartbeat for 90 seconds drops off the
 list. Presence belongs to one workspace, so people in other workspaces never
 appear. This keeps the database writes low enough for a free tier.
+
+Image bytes stay out of the poll. The workspace state lists only the paths of
+PNG and JPEG files, and the browser loads each picture from `/api/asset` when
+it is shown.
 
 ## Project layout
 
@@ -261,4 +270,6 @@ other request to the static files.
 - Files cannot be renamed or deleted yet.
 - The assistant is not streamed. The answer arrives in one piece.
 - Presence is polled, so a collaborator can appear a few seconds late.
+- Clone keeps text files and PNG/JPEG images up to 1 MB each. Other binary
+  files are skipped. Images can be viewed but not uploaded or edited yet.
 - The logo files are a vector redraw of the brand art, not the original font.

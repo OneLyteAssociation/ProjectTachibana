@@ -1,5 +1,6 @@
 import { useMemo, useRef } from "react";
 import { oneDarkHighlightStyle } from "@codemirror/theme-one-dark";
+import { assetUrl } from "../lib/collab";
 import { renderMarkdown } from "../lib/markdown";
 
 // The editor mounts these rules itself. When the preview replaces the editor,
@@ -10,6 +11,8 @@ type Props = {
   path: string;
   source: string;
   files: Record<string, string>;
+  assets: string[];
+  workspaceId: string;
   onOpenFile: (path: string) => void;
   onToggleTask: (line: number, column: number) => void;
 };
@@ -20,6 +23,8 @@ export function MarkdownPreview({
   path,
   source,
   files,
+  assets,
+  workspaceId,
   onOpenFile,
   onToggleTask,
 }: Props) {
@@ -33,10 +38,13 @@ export function MarkdownPreview({
       renderMarkdown(source, {
         currentPath: path,
         files,
+        assets,
+        assetUrl: (target) =>
+          workspaceId ? assetUrl(workspaceId, target) : null,
         openFile: onOpenFile,
         onToggleTask: (line, column) => toggleRef.current(line, column),
       }),
-    [path, source, files, onOpenFile]
+    [path, source, files, assets, workspaceId, onOpenFile]
   );
 
   return (

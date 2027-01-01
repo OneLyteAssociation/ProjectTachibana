@@ -65,7 +65,9 @@ export async function nodeStore(dataDir) {
     name: workspace.name,
     owner: workspace.owner ?? null,
     role: workspace.owner === sub ? "owner" : "member",
-    files: Object.keys(workspace.files).length,
+    files:
+      Object.keys(workspace.files).length +
+      Object.keys(workspace.assets || {}).length,
     members: workspace.members.length,
     createdAt: workspace.createdAt,
     updatedAt: workspace.updatedAt,
@@ -149,6 +151,30 @@ export async function nodeStore(dataDir) {
       for (const entry of entries) workspace.files[entry.path] = entry.content;
       workspace.updatedAt = Date.now();
       persist();
+    },
+
+    async putAssets(id, entries) {
+      const workspace = find(id);
+      if (!workspace || !entries || entries.length === 0) return;
+      if (!workspace.assets) workspace.assets = {};
+      for (const entry of entries) {
+        workspace.assets[entry.path] = { mime: entry.mime, data: entry.data };
+      }
+      workspace.updatedAt = Date.now();
+      persist();
+    },
+
+    async assets(id) {
+      const workspace = find(id);
+      if (!workspace?.assets) return [];
+      return Object.keys(workspace.assets).sort();
+    },
+
+    async asset(id, target) {
+      const workspace = find(id);
+      if (!workspace?.assets || !Object.hasOwn(workspace.assets, target)) return null;
+      const asset = workspace.assets[target];
+      return asset ? { mime: asset.mime, data: asset.data } : null;
     },
 
     async createFile(id, target) {

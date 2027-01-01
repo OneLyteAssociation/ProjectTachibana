@@ -4,6 +4,8 @@
 const MAX_DOWNLOAD = 8_000_000;
 const MAX_UNPACKED = 20_000_000;
 const MAX_FILE = 300_000;
+const MAX_IMAGE = 1_000_000;
+const MAX_ASSETS = 4_000_000;
 const MAX_TOTAL = 2_500_000;
 const MAX_FILES = 300;
 const MAX_PATH = 200;
@@ -145,6 +147,45 @@ function looksBinary(data) {
   return false;
 }
 
+// PNG and JPEG pictures keep their bytes. The name and the first bytes must
+// agree, so a text file with a .png name stays out.
+function imageMime(path, data) {
+  const lower = path.toLowerCase();
+  if (
+    lower.endsWith(".png") &&
+    data.length >= 8 &&
+    data[0] === 0x89 &&
+    data[1] === 0x50 &&
+    data[2] === 0x4e &&
+    data[3] === 0x47 &&
+    data[4] === 0x0d &&
+    data[5] === 0x0a &&
+    data[6] === 0x1a &&
+    data[7] === 0x0a
+  ) {
+    return "image/png";
+  }
+  if (
+    (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) &&
+    data.length >= 3 &&
+    data[0] === 0xff &&
+    data[1] === 0xd8 &&
+    data[2] === 0xff
+  ) {
+    return "image/jpeg";
+  }
+  return null;
+}
+
+function toBase64(bytes) {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
 export async function fetchRepoFiles(repo) {
   const url = `https://codeload.github.com/${encodeURIComponent(
     repo.owner
@@ -194,8 +235,10 @@ export async function fetchRepoFiles(repo) {
 
   const entries = readTar(raw);
   const files = [];
+  const assets = [];
   let skipped = 0;
   let total = 0;
+  let assetBytes = 0;
 
   for (const entry of entries) {
     const clean = cleanPath(entry.path);
@@ -214,6 +257,20 @@ export async function fetchRepoFiles(repo) {
       skipped++;
       continue;
     }
+    const mime = imageMime(path, entry.data);
+    if (mime) {
+      if (
+        entry.data.length > MAX_IMAGE ||
+        assetBytes + entry.data.length > MAX_ASSETS ||
+        files.length + assets.length >= MAX_FILES
+      ) {
+        skipped++;
+        continue;
+      }
+      assetBytes += entry.data.length;
+      assets.push({ path, mime, data: toBase64(entry.data) });
+      continue;
+    }
     if (entry.data.length > MAX_FILE || looksBinary(entry.data)) {
       skipped++;
       continue;
@@ -225,7 +282,10 @@ export async function fetchRepoFiles(repo) {
       skipped++;
       continue;
     }
-    if (files.length >= MAX_FILES || total + content.length > MAX_TOTAL) {
+    if (
+      files.length + assets.length >= MAX_FILES ||
+      total + content.length > MAX_TOTAL
+    ) {
       skipped++;
       continue;
     }
@@ -233,8 +293,8 @@ export async function fetchRepoFiles(repo) {
     files.push({ path, content });
   }
 
-  if (files.length === 0) {
-    return { ok: false, status: 422, error: "This repository has no text files to clone." };
+  if (files.length === 0 && assets.length === 0) {
+    return { ok: false, status: 422, error: "This repository has no files to clone." };
   }
-  return { ok: true, files, skipped, slug: repo.slug };
+  return { ok: true, files, assets, skipped, slug: repo.slug };
 }

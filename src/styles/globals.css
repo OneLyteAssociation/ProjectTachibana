@@ -1088,6 +1088,37 @@ textarea {
   color: var(--ink-faint);
 }
 
+/* Read-only view for PNG and JPEG files in the workspace. */
+.asset-preview {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 20px 28px 56px;
+  background: var(--shell);
+}
+.asset-preview figure {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  max-width: 100%;
+  margin: 0 auto;
+}
+.asset-preview img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--shell-sunken);
+}
+.asset-preview figcaption {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--ink-faint);
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 640px) {
   .markdown-preview {
     padding: 14px 14px 40px;

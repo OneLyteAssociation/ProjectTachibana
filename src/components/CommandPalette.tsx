@@ -136,7 +136,8 @@ export function CommandPalette() {
       },
     ];
 
-    const files = Object.keys(ide.files).map<Command>((path) => ({
+    const paths = [...new Set([...Object.keys(ide.files), ...ide.assets])];
+    const files = paths.map<Command>((path) => ({
       label: `Go to File: ${path}`,
       icon: "file",
       hint: "file",
